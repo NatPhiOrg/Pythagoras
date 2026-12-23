@@ -1,0 +1,14 @@
+[package]
+name = "pythagoras-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Layer 0 zero-law algebraic floor and equational proof checker for Project Pythagoras (ptg)."
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

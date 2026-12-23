@@ -1,0 +1,5 @@
+# Floating-point types are banned across Project Pythagoras.
+disallowed-types = [
+    { path = "f32", reason = "no floating-point numbers in Pythagoras: use exact discrete quantities" },
+    { path = "f64", reason = "no floating-point numbers in Pythagoras: use exact discrete quantities" },
+]
