@@ -45,6 +45,7 @@ Finite discrete quantity is fundamental, and every measured quantity is paired w
 Declared explicitly for amounts (associative, commutative, with cancellation):
 - **Same grain combines directly:** `3a + 4a = 7a`.
 - **Different grains stay distinct:** `1a + 1b = 1a + 1b`. They never silently collapse into `2` unless you declare an explicit conversion or combining rule.
+- **Why independent grains cannot collapse into one bare number:** No encoding into a single bare counter (whole, signed, or rational) can preserve both distinctness and ordinary addition across two independent grains `a` and `b`. If `1a` maps to `m` and `1b` maps to `n`, then preserving addition forces `na` and `mb` to both map to `mn` (for example, if `1 apple → 3` and `1 orange → 5`, then `5 apples` and `3 oranges` both collide at `15`). Encoding both into a single number without collisions requires abandoning ordinary addition; keeping grains first-class preserves both identity and combination directly.
 - Because `+` lives in this declared space rather than the zero-law floor, other spaces can freely define non-commutative, non-associative, or idempotent operations (`x ⊕ x = x`) without ever colliding with count cancellation.
 
 ### 3. Difference (`-`)
