@@ -2,9 +2,9 @@
 
 ## Grained Mathematics & Grained Algebra
 
-We are building a **new foundation for mathematics**—**grained mathematics and grained algebra**—that starts from discrete, finite units rather than the continuum, infinite decimals, or floating-point approximations.
+The Pythagoras project is an attempt to build mathematics on discrete, algebraic foundations without the use of the continuum, infinite decimals, or floating-point approximations.
 
-It does not quite fit into existing foundational frameworks. It is **not** Peano Arithmetic or Primitive Recursive Arithmetic (PRA): we reject unary successor games (`0, S(0), S(S(0))`), we do not treat quantities as bare dimensionless tallies, and we do not bake associativity or commutativity into the bottom of the universe. Instead, we put **general zero-law discrete algebra** at the floor and **demand explicit units (grains)** for every measured quantity.
+It does not quite fit into existing foundational frameworks. It is not Peano Arithmetic or Primitive Recursive Arithmetic (PRA): we reject unary successor games (`0, S(0), S(S(0))`), we do not treat quantities as bare dimensionless tallies, and we do not bake associativity or commutativity into the bottom of the universe. Instead, we put **general zero-law discrete algebra** at the floor and **demand explicit units (grains)** for every measured quantity.
 
 The architecture builds upward in clean steps:
 
@@ -42,16 +42,16 @@ Finite discrete quantity is fundamental, and every measured quantity is paired w
 - *Example:* If `1 mm := 1,000 px` and `1 cm := 10,000 px`, then `1 cm` and `10 mm` are literally the exact same base quantity (`10,000 px`). Thus `1 cm = 10 mm` holds cleanly, and substitution can never force `1 = 10`.
 
 ### 2. Combination (`+`)
-Declared explicitly for inventories (associative, commutative, with cancellation):
+Declared explicitly for amounts (associative, commutative, with cancellation):
 - **Same grain combines directly:** `3a + 4a = 7a`.
 - **Different grains stay distinct:** `1a + 1b = 1a + 1b`. They never silently collapse into `2` unless you declare an explicit conversion or combining rule.
 - Because `+` lives in this declared space rather than the zero-law floor, other spaces can freely define non-commutative, non-associative, or idempotent operations (`x ⊕ x = x`) without ever colliding with count cancellation.
 
-### 3. Difference (`diff`)
-Instead of bare subtraction, **difference** asks: *"How far apart are two quantities, and in what direction?"*
-- *Example (one grain):* `diff(4a, 5a) = +1a` (up `1a`); `diff(5a, 4a) = -1a` (down `1a`); `diff(4a, 4a) = 0a` (same).
-- *Example (different grains):* `diff(1a, 1b) = -1a + 1b` (a per-grain directed change: remove `1a`, add `1b`).
-- **Why this is better than subtraction:** Standard arithmetic collapses **stock** (`5 apples`), **change** (`-1 apple`), and **comparison** (`<, =, >`) into one muddled number type. **Difference** keeps physical stocks cleanly distinct from directed changes and gives three-way comparison (`down / same / up`) automatically in the same operation.
+### 3. Difference (`-`)
+We use standard subtraction notation (`A - B`), defined strictly as **directed difference**: *"How far away is `A` from `B`, and in what direction?"*
+- *Example (one grain):* `5a - 4a = +1a` (up `1a`); `4a - 5a = -1a` (down `1a`); `4a - 4a = 0a` (same).
+- *Example (different grains):* `1b - 1a = -1a + 1b` (a per-grain directed difference: down `1a`, up `1b`).
+- **Why this is cleaner than ordinary subtraction:** Standard arithmetic lumps **amounts** (`5 px`), **differences** (`-1 px`), and **direction** (`less / equal / greater`) into one muddled number type. Defining `-` as a **directed difference** keeps non-negative **amounts** cleanly separate from signed **differences**, and gives three-way **direction** (`down / same / up`) automatically in the same operation.
 
 ### 4. Bounded Repetition, Pairing & Exact Measurement
 Every calculation is finite and guaranteed to terminate when each step terminates:
