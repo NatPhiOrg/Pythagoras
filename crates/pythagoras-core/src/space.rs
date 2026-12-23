@@ -309,12 +309,16 @@ impl Space {
                     format!("Symbol \"{name}\" is not declared in space \"{}\".", self.name),
                 )
             }),
-            Expression::Variable(name) => var_kinds.get(name).cloned().ok_or_else(|| {
-                CoreError::new(
-                    ErrorCategory::NotDeclared,
-                    format!("Variable \"{name}\" is not declared in this scope."),
-                )
-            }),
+            Expression::Variable(name) => {
+                let kind = var_kinds.get(name).ok_or_else(|| {
+                    CoreError::new(
+                        ErrorCategory::NotDeclared,
+                        format!("Variable \"{name}\" is not declared in this scope."),
+                    )
+                })?;
+                self.require_kind(kind, &format!("Variable \"{name}\""))?;
+                Ok(kind.clone())
+            }
             Expression::Combine { op, args } => {
                 let decl = self.ops.get(op).ok_or_else(|| {
                     CoreError::new(
@@ -354,35 +358,48 @@ impl Space {
     /// so grouping is always unmistakable.
     pub fn format_expr(&self, expr: &Expression) -> String {
         match expr {
-            Expression::Symbol(name) | Expression::Variable(name) => name.clone(),
+            Expression::Symbol(name) | Expression::Variable(name) => format_atom(name),
             Expression::Combine { op, args } => {
+                let op_display = format_atom(op);
                 let notation = self.ops.get(op).map_or(Notation::Call, |o| o.notation);
                 match (notation, args.as_slice()) {
                     (Notation::Infix, [left, right]) => {
-                        let l = self.format_child(left);
-                        let r = self.format_child(right);
-                        format!("{l} {op} {r}")
+                        let l = self.format_grouped(left);
+                        let r = self.format_grouped(right);
+                        format!("{l} {op_display} {r}")
                     }
                     (Notation::Prefix, [inner]) => {
-                        let x = self.format_child(inner);
-                        format!("{op}{x}")
+                        let x = self.format_grouped(inner);
+                        format!("{op_display}{x}")
                     }
                     _ => {
                         let rendered: Vec<String> =
                             args.iter().map(|a| self.format_expr(a)).collect();
-                        format!("{op}({})", rendered.join(", "))
+                        format!("{op_display}({})", rendered.join(", "))
                     }
                 }
             }
         }
     }
 
-    fn format_child(&self, expr: &Expression) -> String {
+    /// Format an expression for humans, wrapping compound expressions in parentheses
+    /// so they stand out cleanly inside surrounding text or larger operations.
+    pub fn format_grouped(&self, expr: &Expression) -> String {
         let s = self.format_expr(expr);
         if expr.is_compound() {
             format!("({s})")
         } else {
             s
         }
+    }
+}
+
+fn format_atom(name: &str) -> String {
+    let needs_quotes = name != name.trim()
+        || name.chars().any(|c| c.is_control() || matches!(c, '"' | '(' | ')' | ','));
+    if needs_quotes {
+        format!("{name:?}")
+    } else {
+        name.to_string()
     }
 }

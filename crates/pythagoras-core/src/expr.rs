@@ -7,6 +7,18 @@
 use core::fmt;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Result of directly comparing how two expressions are constructed.
+///
+/// Tree structure depends only on the shape, operation names, grouping, argument
+/// order, and leaves of the two expressions—never on algebraic rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TreeStructure {
+    /// Both expressions have the exact same tree shape, operation names, and leaves.
+    Same,
+    /// The two expressions differ in shape, grouping, argument order, operations, or leaves.
+    Different,
+}
+
 /// A finite discrete expression in a declared algebraic space.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Expression {
@@ -52,6 +64,15 @@ impl Expression {
     /// Returns `true` if this expression is a compound operation call.
     pub fn is_compound(&self) -> bool {
         matches!(self, Self::Combine { .. })
+    }
+
+    /// Compare the exact tree structure of two expressions without using any algebraic rules.
+    pub fn compare_structure(&self, other: &Self) -> TreeStructure {
+        if self == other {
+            TreeStructure::Same
+        } else {
+            TreeStructure::Different
+        }
     }
 
     /// Collect all placeholder variable names occurring anywhere in this expression.

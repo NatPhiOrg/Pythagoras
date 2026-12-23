@@ -6,8 +6,9 @@
 //! - **Zero assumed laws:** neither associativity nor commutativity is built in.
 //!   Expressions preserve their exact grouping and argument order unless a [`Space`]
 //!   explicitly declares rules equating them.
-//! - **Minimal logical floor:** Identity (`Same`, `Flip`, `Chain`, `Replace`, `ByRule`)
-//!   and Non-Contradiction (`ByDistinct`, `Contradiction`).
+//! - **Minimal logical floor:** Identity (`Same`, `Flip`, `Chain`, `Replace`, `ByRule`),
+//!   Non-Contradiction (`ByDistinct`, `Contradiction`), and explicit Tree Structure
+//!   inspection (`SameStructure`, `DifferentStructure`).
 //! - **Human-friendly everywhere:** plain-English names, unambiguous parenthesized
 //!   formatting, and readable error messages.
 //! - **Strictly float-free:** `#![forbid(unsafe_code)]`, zero external dependencies,
@@ -19,6 +20,6 @@ pub mod proof;
 pub mod space;
 
 pub use error::{CoreError, CoreResult, ErrorCategory};
-pub use expr::Expression;
-pub use proof::{verify_proof, Fact, ProofScript, Step, VerifiedProof};
+pub use expr::{Expression, TreeStructure};
+pub use proof::{verify_proof, Fact, ProofScript, Step, VerifiedProof, VerifiedStep};
 pub use space::{DistinctRule, Notation, Operation, Rule, Space};

@@ -1,7 +1,5 @@
 # The Pythagoras Project
 
-## Grained Mathematics & Grained Algebra
-
 The Pythagoras Project is an attempt to build mathematics on discrete, algebraic foundations without the use of the continuum, infinite decimals, or floating-point approximations.
 
 It does not quite fit into existing foundational frameworks. It is not Peano Arithmetic or Primitive Recursive Arithmetic (PRA): we reject unary successor games (`0, S(0), S(S(0))`), we do not treat quantities as bare dimensionless tallies, and we do not bake associativity or commutativity into the bottom of the universe. Instead, we put **general zero-law discrete algebra** at the floor and **demand explicit units (grains)** for every measured quantity.
@@ -17,18 +15,22 @@ The architecture builds upward in clean steps:
 
 At the very bottom, we assume **neither associativity nor commutativity**. General algebraic expressions (`A ★ B`) preserve their exact grouping and order unless an algebraic space explicitly declares otherwise.
 
-Only the bare necessities of logic and finite reasoning sit at the floor:
+Only the bare necessities of logic sit at the floor:
 
-1. **The Laws of Identity:**
-   - **Reflexivity:** `X = X`
-   - **Symmetry:** if `X = Y`, then `Y = X`
-   - **Transitivity:** if `X = Y` and `Y = Z`, then `X = Z`
-   - Paired with **congruence** (replacing equals with equals inside any operation: since `3a + 4a = 7a`, `2 × (3a + 4a) = 2 × 7a`) and **instantiation** (plugging concrete values into variables in a declared law).
-2. **Non-Contradiction & Distinctness:**
-   - A statement and its negation cannot both hold (`X = Y` and `X ≠ Y` is impossible).
-   - Because the absence of a quantity cannot be the presence of a quantity, **no nonempty quantity equals `0`** (written explicitly into machine verifiers alongside cancellation so no trivial `0 = 1` or wraparound collapse can ever occur).
-3. **Finite Step-by-Step Reasoning:**
-   - Showing a property holds for finite base cases and is preserved by each finite construction step establishes it for any finite construction—with no completed infinities.
+**The Laws of Logic:**
+- **Reflexivity:** `X = X`
+- **Symmetry:** if `X = Y`, then `Y = X`
+- **Transitivity:** if `X = Y` and `Y = Z`, then `X = Z`
+- **Non-Contradiction:** a statement and its negation cannot both hold — (`X = Y` and `X ≠ Y`) is impossible
+- Paired with **congruence** (replacing equals with equals inside any operation: since `3a + 4a = 7a`, `2 × (3a + 4a) = 2 × 7a`) and **instantiation** (plugging concrete values into variables in a declared law).
+
+### Three Things Kept Clearly Separate
+
+Keeping the floor free of hidden assumptions makes three everyday ideas easy to tell apart:
+
+- **Tree structure (how an expression is built):** `3a + 4a` and `4a + 3a` are built differently—one puts `3a` first and the other puts `4a` first. You can see that directly just by inspecting the expression trees, with zero algebraic rules.
+- **Value equality (what two expressions equal in a space):** Once an arithmetic space declares an order rule, `3a + 4a = 4a + 3a` says those two different constructions represent the same amount—without erasing the fact that they were written differently.
+- **Shared effects (different paths, same outcome):** Flipping light switch A then light switch B is a *different sequence of actions* from flipping B then A, even when both paths leave the room with the exact same lights on.
 
 ---
 

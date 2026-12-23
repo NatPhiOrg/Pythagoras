@@ -1,18 +1,24 @@
-//! Equational & non-contradiction proof checker (Layer 0 logical floor).
+//! Equational, non-contradiction, and tree-structure proof checker (Layer 0 logical floor).
 //!
-//! Every proof step uses one of the minimal, plain-English logical rules:
+//! Every proof step uses one of the minimal, plain-English logical operations:
 //! - [`Step::Same`] — Reflexivity (`X = X`)
-//! - [`Step::Flip`] — Symmetry (`X = Y` gives `Y = X`; `X != Y` gives `Y != X`)
-//! - [`Step::Chain`] — Transitivity (`X = Y` and `Y = Z` give `X = Z`)
+//! - [`Step::Flip`] — Symmetry (swaps sides of an `Equal`, `Distinct`, `SameStructure`, or
+//!   `DifferentStructure` fact)
+//! - [`Step::Chain`] — Transitivity (`X = Y` with `Y = Z` gives `X = Z`; `X = Y` with `Y != Z`
+//!   or `X != Y` with `Y = Z` gives `X != Z`)
 //! - [`Step::Replace`] — Congruence (replace equal inputs inside any operation)
-//! - [`Step::ByRule`] — Instantiation of a rule declared in the active [`Space`]
+//! - [`Step::ByRule`] — Instantiation of an equality rule declared in the active [`Space`]
 //! - [`Step::ByDistinct`] — Instantiation of a distinctness rule declared in the active [`Space`]
+//! - [`Step::SameStructure`] — Tree inspection: assert two expressions have the exact same tree
+//!   structure
+//! - [`Step::DifferentStructure`] — Tree inspection: assert two expressions have different tree
+//!   structures
 //! - [`Step::Contradiction`] — Non-Contradiction (`X = Y` and `X != Y` cannot both hold)
 
 use std::collections::BTreeMap;
 
 use crate::error::{CoreError, CoreResult, ErrorCategory};
-use crate::expr::Expression;
+use crate::expr::{Expression, TreeStructure};
 use crate::space::Space;
 
 /// A verified logical fact established by a proof step.
@@ -36,6 +42,24 @@ pub enum Fact {
         /// Common kind in the active space.
         kind: String,
     },
+    /// Two expressions have the exact same tree structure (independent of algebraic rules).
+    SameStructure {
+        /// First expression.
+        left: Expression,
+        /// Second expression.
+        right: Expression,
+        /// Common kind in the active space.
+        kind: String,
+    },
+    /// Two expressions have different tree structures (independent of algebraic rules).
+    DifferentStructure {
+        /// First expression.
+        left: Expression,
+        /// Second expression.
+        right: Expression,
+        /// Common kind in the active space.
+        kind: String,
+    },
     /// A contradiction was derived from proving both `left = right` and `left != right`.
     Contradiction {
         /// First expression.
@@ -46,6 +70,11 @@ pub enum Fact {
 }
 
 impl Fact {
+    /// Returns `true` if this fact is a derived contradiction.
+    pub fn is_contradiction(&self) -> bool {
+        matches!(self, Self::Contradiction { .. })
+    }
+
     /// Format this fact in plain, parenthesized notation for humans.
     pub fn format_in(&self, space: &Space) -> String {
         match self {
@@ -55,6 +84,16 @@ impl Fact {
             Self::Distinct { left, right, .. } => {
                 format!("{} != {}", space.format_expr(left), space.format_expr(right))
             }
+            Self::SameStructure { left, right, .. } => format!(
+                "{} has the same tree structure as {}",
+                space.format_grouped(left),
+                space.format_grouped(right),
+            ),
+            Self::DifferentStructure { left, right, .. } => format!(
+                "{} has a different tree structure from {}",
+                space.format_grouped(left),
+                space.format_grouped(right),
+            ),
             Self::Contradiction { left, right } => format!(
                 "contradiction: {} cannot be both equal to and distinct from {}",
                 space.format_expr(left),
@@ -72,9 +111,11 @@ impl Fact {
 pub enum Step {
     /// Reflexivity: prove `expr = expr`.
     Same(Expression),
-    /// Symmetry: flip a previous `Equal` or `Distinct` step (`step_num` is 1-based).
+    /// Symmetry: flip a previous `Equal`, `Distinct`, `SameStructure`, or
+    /// `DifferentStructure` step (`step_num` is 1-based).
     Flip(usize),
-    /// Transitivity: chain two previous `Equal` steps `A = B` and `B = C` into `A = C`.
+    /// Transitivity: chain `A = B` with `B = C` into `A = C`, or carry distinctness
+    /// across an equality (`A = B` with `B != C`, or `A != B` with `B = C`, into `A != C`).
     Chain(usize, usize),
     /// Congruence: combine previous `Equal` steps `A_i = B_i` into `op(A_1..) = op(B_1..)`.
     Replace {
@@ -96,6 +137,20 @@ pub enum Step {
         rule: String,
         /// Expressions plugged in for each variable of the rule.
         bindings: BTreeMap<String, Expression>,
+    },
+    /// Tree inspection: check that `left` and `right` have the exact same tree structure.
+    SameStructure {
+        /// First expression.
+        left: Expression,
+        /// Second expression.
+        right: Expression,
+    },
+    /// Tree inspection: check that `left` and `right` have different tree structures.
+    DifferentStructure {
+        /// First expression.
+        left: Expression,
+        /// Second expression.
+        right: Expression,
     },
     /// Non-Contradiction: combine an equality step `A = B` and a distinctness step `A != B`
     /// (or `B != A`) to establish a contradiction.
@@ -125,9 +180,35 @@ impl ProofScript {
     }
 
     /// Declare a schematic variable available across all steps of this proof.
-    pub fn with_var(mut self, name: impl Into<String>, kind: impl Into<String>) -> Self {
-        self.vars.insert(name.into(), kind.into());
-        self
+    ///
+    /// Rejects blank names and duplicate variable names cleanly.
+    pub fn add_var(
+        &mut self,
+        name: impl Into<String>,
+        kind: impl Into<String>,
+    ) -> CoreResult<()> {
+        let name = name.into();
+        let kind = kind.into();
+        if name.trim().is_empty() {
+            return Err(CoreError::new(
+                ErrorCategory::InvalidName,
+                "Proof variable name cannot be empty.",
+            ));
+        }
+        if kind.trim().is_empty() {
+            return Err(CoreError::new(
+                ErrorCategory::InvalidName,
+                format!("Kind for proof variable \"{name}\" cannot be empty."),
+            ));
+        }
+        if self.vars.contains_key(&name) {
+            return Err(CoreError::new(
+                ErrorCategory::AlreadyDeclared,
+                format!("Proof variable \"{name}\" is already declared in proof \"{}\".", self.title),
+            ));
+        }
+        self.vars.insert(name, kind);
+        Ok(())
     }
 
     /// Append a step and return its 1-based step number.
@@ -137,46 +218,152 @@ impl ProofScript {
     }
 }
 
-/// The checked record of a valid proof, storing the exact [`Fact`] proved at every step.
+/// One checked step recorded inside a [`VerifiedProof`], pairing the proved [`Fact`]
+/// with a plain-English reason explaining why it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedStep {
+    step_number: usize,
+    fact: Fact,
+    reason: String,
+}
+
+impl VerifiedStep {
+    /// The 1-based step number of this step.
+    pub fn step_number(&self) -> usize {
+        self.step_number
+    }
+
+    /// The verified fact established by this step.
+    pub fn fact(&self) -> &Fact {
+        &self.fact
+    }
+
+    /// Plain-English explanation of why this step holds.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+/// The sealed, tamper-proof record of a valid proof, bound to the exact [`Space`]
+/// in which it was verified.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedProof {
-    /// Human-readable title of the proof.
-    pub title: String,
-    /// Verified fact for each step (`facts[0]` is step 1).
-    pub facts: Vec<Fact>,
+    title: String,
+    space: Space,
+    vars: BTreeMap<String, String>,
+    steps: Vec<VerifiedStep>,
 }
 
 impl VerifiedProof {
-    /// The final conclusion proved by the last step, if the proof has at least one step.
-    pub fn conclusion(&self) -> Option<&Fact> {
-        self.facts.last()
+    /// Human-readable title of the proof.
+    pub fn title(&self) -> &str {
+        &self.title
     }
 
-    /// Render the verified proof step-by-step in plain English.
-    pub fn render(&self, space: &Space) -> String {
-        let mut lines = Vec::with_capacity(self.facts.len().saturating_add(1));
-        lines.push(format!("proof \"{}\" in space \"{}\":", self.title, space.name()));
-        for (idx, fact) in self.facts.iter().enumerate() {
-            let num = idx.saturating_add(1);
-            lines.push(format!("  step {num}: {}", fact.format_in(space)));
+    /// Snapshot of the exact [`Space`] in which this proof was checked.
+    pub fn space(&self) -> &Space {
+        &self.space
+    }
+
+    /// Declared schematic variables and their kinds for this proof.
+    pub fn vars(&self) -> &BTreeMap<String, String> {
+        &self.vars
+    }
+
+    /// All verified steps in order (`steps()[0]` is step 1).
+    pub fn steps(&self) -> &[VerifiedStep] {
+        &self.steps
+    }
+
+    /// Look up one verified step by its 1-based step number.
+    pub fn step(&self, step_number: usize) -> Option<&VerifiedStep> {
+        if step_number == 0 {
+            return None;
+        }
+        self.steps.get(step_number.saturating_sub(1))
+    }
+
+    /// Look up one verified fact by its 1-based step number.
+    pub fn fact(&self, step_number: usize) -> Option<&Fact> {
+        self.step(step_number).map(VerifiedStep::fact)
+    }
+
+    /// The final conclusion proved by the last step, if the proof has at least one step.
+    pub fn conclusion(&self) -> Option<&Fact> {
+        self.steps.last().map(VerifiedStep::fact)
+    }
+
+    /// Returns `true` if any step in this proof derived a contradiction.
+    pub fn has_contradiction(&self) -> bool {
+        self.steps.iter().any(|s| s.fact.is_contradiction())
+    }
+
+    /// Returns every step in this proof that derived a contradiction.
+    pub fn contradictions(&self) -> Vec<&VerifiedStep> {
+        self.steps.iter().filter(|s| s.fact.is_contradiction()).collect()
+    }
+
+    /// Render the verified proof step-by-step in plain English using its checked [`Space`].
+    ///
+    /// Each step shows both what was proved and why. If any step derived a contradiction,
+    /// a prominent warning is displayed at the top of the proof.
+    pub fn render(&self) -> String {
+        let mut lines = Vec::with_capacity(self.steps.len().saturating_add(2));
+        lines.push(format!(
+            "proof \"{}\" in space \"{}\":",
+            sanitize_header(&self.title),
+            sanitize_header(self.space.name()),
+        ));
+
+        let conflicts: Vec<String> = self
+            .contradictions()
+            .into_iter()
+            .map(|s| s.step_number().to_string())
+            .collect();
+        match conflicts.as_slice() {
+            [] => {}
+            [single] => {
+                lines.push(format!(
+                    "  WARNING: this proof derived a contradiction at step {single}"
+                ));
+            }
+            many => {
+                lines.push(format!(
+                    "  WARNING: this proof derived contradictions at steps {}",
+                    many.join(", ")
+                ));
+            }
+        }
+
+        for step in &self.steps {
+            lines.push(format!(
+                "  step {}: {}  [{}]",
+                step.step_number,
+                step.fact.format_in(&self.space),
+                step.reason,
+            ));
         }
         lines.join("\n")
     }
 }
 
-fn fetch_step(facts: &[Fact], target: usize, current: usize) -> CoreResult<&Fact> {
-    if target == 0 || target > facts.len() {
+fn sanitize_header(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+fn fetch_step(steps: &[VerifiedStep], target: usize, current: usize) -> CoreResult<&Fact> {
+    if target == 0 || target > steps.len() {
         return Err(CoreError::new(
             ErrorCategory::InvalidProofStep,
             format!(
                 "Referenced step {target}, but only steps 1..={} exist before step {current}.",
-                facts.len()
+                steps.len()
             ),
         )
         .at_step(current));
     }
     let idx = target.saturating_sub(1);
-    facts.get(idx).ok_or_else(|| {
+    steps.get(idx).map(VerifiedStep::fact).ok_or_else(|| {
         CoreError::new(
             ErrorCategory::InvalidProofStep,
             format!("Referenced step {target} could not be retrieved."),
@@ -218,9 +405,7 @@ fn check_bindings(
         if !rule_vars.contains_key(provided) {
             return Err(CoreError::new(
                 ErrorCategory::BindingError,
-                format!(
-                    "Rule \"{rule_name}\" has no variable named \"{provided}\"."
-                ),
+                format!("Rule \"{rule_name}\" has no variable named \"{provided}\"."),
             )
             .at_step(step_num));
         }
@@ -228,13 +413,50 @@ fn check_bindings(
     Ok(())
 }
 
+fn check_chain_middle(
+    space: &Space,
+    first: (usize, &str, &Expression),
+    second: (usize, &str, &Expression),
+    step_num: usize,
+) -> CoreResult<()> {
+    let (first_num, k1, b1) = first;
+    let (second_num, k2, b2) = second;
+    if k1 != k2 {
+        return Err(CoreError::new(
+            ErrorCategory::KindMismatch,
+            format!(
+                "Cannot chain step {first_num} (kind \"{k1}\") with step {second_num} (kind \"{k2}\")."
+            ),
+        )
+        .at_step(step_num));
+    }
+    if b1 != b2 {
+        return Err(CoreError::new(
+            ErrorCategory::Mismatch,
+            format!(
+                "Cannot chain step {first_num} and step {second_num}: right side of step {first_num} is ({}), but left side of step {second_num} is ({}).",
+                space.format_expr(b1),
+                space.format_expr(b2),
+            ),
+        )
+        .at_step(step_num));
+    }
+    Ok(())
+}
+
 /// Mechanically verify a finite [`ProofScript`] inside `space`.
 ///
-/// Only rules explicitly declared in `space` and the minimal logical floor
-/// (`Same`, `Flip`, `Chain`, `Replace`, `ByRule`, `ByDistinct`, `Contradiction`)
-/// are accepted.
+/// Only rules explicitly declared in `space` and the minimal Layer 0 operations
+/// (`Same`, `Flip`, `Chain`, `Replace`, `ByRule`, `ByDistinct`, `SameStructure`,
+/// `DifferentStructure`, `Contradiction`) are accepted.
 pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedProof> {
     for (vname, vkind) in &script.vars {
+        if vname.trim().is_empty() {
+            return Err(CoreError::new(
+                ErrorCategory::InvalidName,
+                "Proof variable name cannot be empty.",
+            ));
+        }
         if !space.has_kind(vkind) {
             return Err(CoreError::new(
                 ErrorCategory::NotDeclared,
@@ -252,68 +474,90 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
         ));
     }
 
-    let mut facts: Vec<Fact> = Vec::with_capacity(script.steps.len());
+    let mut verified_steps: Vec<VerifiedStep> = Vec::with_capacity(script.steps.len());
 
     for (idx, step) in script.steps.iter().enumerate() {
         let step_num = idx.saturating_add(1);
-        let fact = match step {
+        let (fact, reason) = match step {
             Step::Same(expr) => {
                 let kind = space.check_expr(expr, &script.vars).map_err(|e| e.at_step(step_num))?;
-                Fact::Equal { left: expr.clone(), right: expr.clone(), kind }
+                (
+                    Fact::Equal { left: expr.clone(), right: expr.clone(), kind },
+                    "by reflexivity".to_string(),
+                )
             }
-            Step::Flip(prev) => match fetch_step(&facts, *prev, step_num)? {
-                Fact::Equal { left, right, kind } => {
-                    Fact::Equal { left: right.clone(), right: left.clone(), kind: kind.clone() }
-                }
-                Fact::Distinct { left, right, kind } => {
-                    Fact::Distinct { left: right.clone(), right: left.clone(), kind: kind.clone() }
-                }
-                Fact::Contradiction { .. } => {
-                    return Err(CoreError::new(
-                        ErrorCategory::InvalidProofStep,
-                        format!("Cannot flip step {prev} because it is already a contradiction."),
-                    )
-                    .at_step(step_num));
-                }
-            },
+            Step::Flip(prev) => {
+                let fact = match fetch_step(&verified_steps, *prev, step_num)? {
+                    Fact::Equal { left, right, kind } => {
+                        Fact::Equal { left: right.clone(), right: left.clone(), kind: kind.clone() }
+                    }
+                    Fact::Distinct { left, right, kind } => Fact::Distinct {
+                        left: right.clone(),
+                        right: left.clone(),
+                        kind: kind.clone(),
+                    },
+                    Fact::SameStructure { left, right, kind } => Fact::SameStructure {
+                        left: right.clone(),
+                        right: left.clone(),
+                        kind: kind.clone(),
+                    },
+                    Fact::DifferentStructure { left, right, kind } => Fact::DifferentStructure {
+                        left: right.clone(),
+                        right: left.clone(),
+                        kind: kind.clone(),
+                    },
+                    Fact::Contradiction { .. } => {
+                        return Err(CoreError::new(
+                            ErrorCategory::InvalidProofStep,
+                            format!("Cannot flip step {prev} because it is already a contradiction."),
+                        )
+                        .at_step(step_num));
+                    }
+                };
+                (fact, format!("by flipping step {prev}"))
+            }
             Step::Chain(first, second) => {
-                let f1 = fetch_step(&facts, *first, step_num)?;
-                let f2 = fetch_step(&facts, *second, step_num)?;
-                match (f1, f2) {
+                let f1 = fetch_step(&verified_steps, *first, step_num)?;
+                let f2 = fetch_step(&verified_steps, *second, step_num)?;
+                let fact = match (f1, f2) {
                     (
                         Fact::Equal { left: a, right: b1, kind: k1 },
                         Fact::Equal { left: b2, right: c, kind: k2 },
                     ) => {
-                        if k1 != k2 {
-                            return Err(CoreError::new(
-                                ErrorCategory::KindMismatch,
-                                format!(
-                                    "Cannot chain step {first} (kind \"{k1}\") with step {second} (kind \"{k2}\")."
-                                ),
-                            )
-                            .at_step(step_num));
-                        }
-                        if b1 != b2 {
-                            return Err(CoreError::new(
-                                ErrorCategory::Mismatch,
-                                format!(
-                                    "Cannot chain step {first} and step {second}: right side of step {first} is ({}), but left side of step {second} is ({}).",
-                                    space.format_expr(b1),
-                                    space.format_expr(b2),
-                                ),
-                            )
-                            .at_step(step_num));
-                        }
+                        check_chain_middle(space, (*first, k1, b1), (*second, k2, b2), step_num)?;
                         Fact::Equal { left: a.clone(), right: c.clone(), kind: k1.clone() }
+                    }
+                    (
+                        Fact::Equal { left: a, right: b1, kind: k1 },
+                        Fact::Distinct { left: b2, right: c, kind: k2 },
+                    )
+                    | (
+                        Fact::Distinct { left: a, right: b1, kind: k1 },
+                        Fact::Equal { left: b2, right: c, kind: k2 },
+                    ) => {
+                        check_chain_middle(space, (*first, k1, b1), (*second, k2, b2), step_num)?;
+                        Fact::Distinct { left: a.clone(), right: c.clone(), kind: k1.clone() }
+                    }
+                    (Fact::Distinct { .. }, Fact::Distinct { .. }) => {
+                        return Err(CoreError::new(
+                            ErrorCategory::InvalidProofStep,
+                            format!(
+                                "Cannot chain two distinctness steps (steps {first} and {second}): knowing A != B and B != C does not prove A != C."
+                            ),
+                        )
+                        .at_step(step_num));
                     }
                     _ => {
                         return Err(CoreError::new(
                             ErrorCategory::InvalidProofStep,
-                            format!("Chain requires two equality steps (got steps {first} and {second})."),
+                            format!(
+                                "Chain requires two equality steps, or one equality step with one distinctness step (got steps {first} and {second})."
+                            ),
                         )
                         .at_step(step_num));
                     }
-                }
+                };
+                (fact, format!("by chaining step {first} and step {second}"))
             }
             Step::Replace { op, steps } => {
                 let decl = space.op(op).ok_or_else(|| {
@@ -337,7 +581,7 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
                 let mut left_args = Vec::with_capacity(steps.len());
                 let mut right_args = Vec::with_capacity(steps.len());
                 for (pos, (snum, expected_kind)) in steps.iter().zip(&decl.inputs).enumerate() {
-                    let prev = fetch_step(&facts, *snum, step_num)?;
+                    let prev = fetch_step(&verified_steps, *snum, step_num)?;
                     match prev {
                         Fact::Equal { left, right, kind } => {
                             if kind != expected_kind {
@@ -356,17 +600,28 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
                         _ => {
                             return Err(CoreError::new(
                                 ErrorCategory::InvalidProofStep,
-                                format!("Replace requires equality steps, but step {snum} is not an equality."),
+                                format!(
+                                    "Replace requires equality steps, but step {snum} is not an equality."
+                                ),
                             )
                             .at_step(step_num));
                         }
                     }
                 }
-                Fact::Equal {
-                    left: Expression::combine(op.clone(), left_args),
-                    right: Expression::combine(op.clone(), right_args),
-                    kind: decl.output.clone(),
-                }
+                let reason = if steps.is_empty() {
+                    format!("by zero-input operation \"{op}\"")
+                } else {
+                    let refs: Vec<String> = steps.iter().map(|s| format!("step {s}")).collect();
+                    format!("by replacing inputs of \"{op}\" using {}", refs.join(", "))
+                };
+                (
+                    Fact::Equal {
+                        left: Expression::combine(op.clone(), left_args),
+                        right: Expression::combine(op.clone(), right_args),
+                        kind: decl.output.clone(),
+                    },
+                    reason,
+                )
             }
             Step::ByRule { rule, bindings } => {
                 let decl = space.rule(rule).ok_or_else(|| {
@@ -377,11 +632,14 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
                     .at_step(step_num)
                 })?;
                 check_bindings(space, rule, &decl.vars, bindings, &script.vars, step_num)?;
-                Fact::Equal {
-                    left: decl.left.substitute(bindings),
-                    right: decl.right.substitute(bindings),
-                    kind: decl.kind.clone(),
-                }
+                (
+                    Fact::Equal {
+                        left: decl.left.substitute(bindings),
+                        right: decl.right.substitute(bindings),
+                        kind: decl.kind.clone(),
+                    },
+                    format!("by rule \"{rule}\""),
+                )
             }
             Step::ByDistinct { rule, bindings } => {
                 let decl = space.distinct_rule(rule).ok_or_else(|| {
@@ -395,15 +653,90 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
                     .at_step(step_num)
                 })?;
                 check_bindings(space, rule, &decl.vars, bindings, &script.vars, step_num)?;
-                Fact::Distinct {
-                    left: decl.left.substitute(bindings),
-                    right: decl.right.substitute(bindings),
-                    kind: decl.kind.clone(),
+                (
+                    Fact::Distinct {
+                        left: decl.left.substitute(bindings),
+                        right: decl.right.substitute(bindings),
+                        kind: decl.kind.clone(),
+                    },
+                    format!("by distinctness rule \"{rule}\""),
+                )
+            }
+            Step::SameStructure { left, right } => {
+                let left_kind =
+                    space.check_expr(left, &script.vars).map_err(|e| e.at_step(step_num))?;
+                let right_kind =
+                    space.check_expr(right, &script.vars).map_err(|e| e.at_step(step_num))?;
+                if left_kind != right_kind {
+                    return Err(CoreError::new(
+                        ErrorCategory::KindMismatch,
+                        format!(
+                            "Cannot compare tree structures of different kinds: {} has kind \"{left_kind}\", while {} has kind \"{right_kind}\".",
+                            space.format_grouped(left),
+                            space.format_grouped(right),
+                        ),
+                    )
+                    .at_step(step_num));
                 }
+                if left.compare_structure(right) != TreeStructure::Same {
+                    return Err(CoreError::new(
+                        ErrorCategory::Mismatch,
+                        format!(
+                            "Expected the same tree structure, but {} and {} are built differently.",
+                            space.format_grouped(left),
+                            space.format_grouped(right),
+                        ),
+                    )
+                    .at_step(step_num));
+                }
+                (
+                    Fact::SameStructure {
+                        left: left.clone(),
+                        right: right.clone(),
+                        kind: left_kind,
+                    },
+                    "by inspecting tree structure".to_string(),
+                )
+            }
+            Step::DifferentStructure { left, right } => {
+                let left_kind =
+                    space.check_expr(left, &script.vars).map_err(|e| e.at_step(step_num))?;
+                let right_kind =
+                    space.check_expr(right, &script.vars).map_err(|e| e.at_step(step_num))?;
+                if left_kind != right_kind {
+                    return Err(CoreError::new(
+                        ErrorCategory::KindMismatch,
+                        format!(
+                            "Cannot compare tree structures of different kinds: {} has kind \"{left_kind}\", while {} has kind \"{right_kind}\".",
+                            space.format_grouped(left),
+                            space.format_grouped(right),
+                        ),
+                    )
+                    .at_step(step_num));
+                }
+                if left.compare_structure(right) != TreeStructure::Different {
+                    return Err(CoreError::new(
+                        ErrorCategory::Mismatch,
+                        format!(
+                            "Expected different tree structures, but {} and {} have the exact same tree structure.",
+                            space.format_grouped(left),
+                            space.format_grouped(right),
+                        ),
+                    )
+                    .at_step(step_num));
+                }
+                (
+                    Fact::DifferentStructure {
+                        left: left.clone(),
+                        right: right.clone(),
+                        kind: left_kind,
+                    },
+                    "by inspecting tree structure".to_string(),
+                )
             }
             Step::Contradiction { equal_step, distinct_step } => {
-                let feq = fetch_step(&facts, *equal_step, step_num)?;
-                let fneq = fetch_step(&facts, *distinct_step, step_num)?;
+                let feq = fetch_step(&verified_steps, *equal_step, step_num)?;
+                let fneq = fetch_step(&verified_steps, *distinct_step, step_num)?;
                 match (feq, fneq) {
                     (
                         Fact::Equal { left: a, right: b, kind: k1 },
@@ -421,13 +754,16 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
                             )
                             .at_step(step_num));
                         }
-                        Fact::Contradiction { left: a.clone(), right: b.clone() }
+                        (
+                            Fact::Contradiction { left: a.clone(), right: b.clone() },
+                            format!("contradiction between step {equal_step} and step {distinct_step}"),
+                        )
                     }
                     _ => {
                         return Err(CoreError::new(
                             ErrorCategory::InvalidProofStep,
                             format!(
-                                "Contradiction requires an equality step (got step {equal_step}) and a distinctness step (got step {distinct_step})."
+                                "Contradiction requires an equality step (got step {equal_step}) and a distinctness step (got step {distinct_step}). Note: having different tree structures does not contradict value equality."
                             ),
                         )
                         .at_step(step_num));
@@ -435,8 +771,14 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
                 }
             }
         };
-        facts.push(fact);
+
+        verified_steps.push(VerifiedStep { step_number: step_num, fact, reason });
     }
 
-    Ok(VerifiedProof { title: script.title.clone(), facts })
+    Ok(VerifiedProof {
+        title: script.title.clone(),
+        space: space.clone(),
+        vars: script.vars.clone(),
+        steps: verified_steps,
+    })
 }
