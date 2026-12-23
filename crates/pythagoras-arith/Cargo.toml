@@ -3,7 +3,6 @@ name = "pythagoras-arith"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
 repository.workspace = true
 description = "Layer 1 grained arithmetic (width-free whole numbers, grains, Amount/Difference/Direction, exact measurement, unreduced ratios) for Project Pythagoras."
 

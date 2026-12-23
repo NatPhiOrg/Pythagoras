@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use pythagoras_core::{
-    verify_proof, ErrorCategory, Expression, Fact, Notation, ProofScript, Space, Step,
+    verify_proof, Claim, ErrorCategory, Expression, Fact, Notation, ProofScript, Space, Step,
     TreeStructure,
 };
 
@@ -542,6 +542,115 @@ fn hygiene_rejects_bad_proof_variables_and_quotes_unusual_names() {
     s.add_symbol("padded ", "Tag").unwrap();
     assert_eq!(s.format_expr(&Expression::symbol("line1\nline2")), "\"line1\\nline2\"");
     assert_eq!(s.format_expr(&Expression::symbol("padded ")), "\"padded \"");
+}
+
+#[test]
+fn conditional_rules_support_equality_and_distinctness_conditions() {
+    let mut s = Space::new("Cancellative Algebra");
+    s.add_kind("Amount").unwrap();
+    for sym in ["0", "x", "3a", "4a"] {
+        s.add_symbol(sym, "Amount").unwrap();
+    }
+    s.add_op("+", vec!["Amount".into(), "Amount".into()], "Amount", Notation::Infix)
+        .unwrap();
+    s.add_op("*", vec!["Amount".into(), "Amount".into()], "Amount", Notation::Infix)
+        .unwrap();
+
+    let va = Expression::var("A");
+    let vb = Expression::var("B");
+    let vc = Expression::var("C");
+    let zero = Expression::symbol("0");
+    let x = Expression::symbol("x");
+    let three_a = Expression::symbol("3a");
+    let four_a = Expression::symbol("4a");
+
+    // IF A + C = B + C, THEN A = B.
+    s.add_conditional_rule(
+        "cancel_add",
+        vars(&[("A", "Amount"), ("B", "Amount"), ("C", "Amount")]),
+        vec![Claim::equal(
+            Expression::binary("+", va.clone(), vc.clone()),
+            Expression::binary("+", vb.clone(), vc.clone()),
+        )],
+        Claim::equal(va.clone(), vb.clone()),
+    )
+    .unwrap();
+
+    // IF C != 0 AND A * C = B * C, THEN A = B.
+    s.add_conditional_rule(
+        "cancel_mul",
+        vars(&[("A", "Amount"), ("B", "Amount"), ("C", "Amount")]),
+        vec![
+            Claim::distinct(vc.clone(), zero.clone()),
+            Claim::equal(
+                Expression::binary("*", va.clone(), vc.clone()),
+                Expression::binary("*", vb.clone(), vc),
+            ),
+        ],
+        Claim::equal(va, vb),
+    )
+    .unwrap();
+
+    // Given x + 3a = 4a + 3a, x * 3a = 4a * 3a, and 3a != 0:
+    s.add_rule(
+        "given_add",
+        BTreeMap::new(),
+        Expression::binary("+", x.clone(), three_a.clone()),
+        Expression::binary("+", four_a.clone(), three_a.clone()),
+    )
+    .unwrap();
+    s.add_rule(
+        "given_mul",
+        BTreeMap::new(),
+        Expression::binary("*", x.clone(), three_a.clone()),
+        Expression::binary("*", four_a.clone(), three_a.clone()),
+    )
+    .unwrap();
+    s.add_distinct("three_a_not_zero", BTreeMap::new(), three_a.clone(), zero)
+        .unwrap();
+
+    let mut script = ProofScript::new("Cancel common terms cleanly");
+    let s1 = script.push(Step::ByRule { rule: "given_add".into(), bindings: BTreeMap::new() });
+    let s2 = script.push(Step::ByConditionalRule {
+        rule: "cancel_add".into(),
+        bindings: bind(&[("A", x.clone()), ("B", four_a.clone()), ("C", three_a.clone())]),
+        because_of: vec![s1],
+    });
+    let s3 = script.push(Step::ByDistinct {
+        rule: "three_a_not_zero".into(),
+        bindings: BTreeMap::new(),
+    });
+    let s4 = script.push(Step::ByRule { rule: "given_mul".into(), bindings: BTreeMap::new() });
+    let s5 = script.push(Step::ByConditionalRule {
+        rule: "cancel_mul".into(),
+        bindings: bind(&[("A", x.clone()), ("B", four_a.clone()), ("C", three_a.clone())]),
+        because_of: vec![s3, s4],
+    });
+
+    let verified = verify_proof(&s, &script).unwrap();
+    assert_eq!(
+        verified.fact(s2),
+        Some(&Fact::Equal { left: x.clone(), right: four_a.clone(), kind: "Amount".into() })
+    );
+    assert_eq!(
+        verified.fact(s5),
+        Some(&Fact::Equal { left: x.clone(), right: four_a.clone(), kind: "Amount".into() })
+    );
+    let rendered = verified.render();
+    assert!(rendered.contains("step 2: x = 4a  [by conditional rule \"cancel_add\" because of step 1]"));
+    assert!(rendered.contains("step 5: x = 4a  [by conditional rule \"cancel_mul\" because of step 3, step 4]"));
+
+    // Passing a mismatched condition step fails with a clear message showing expected vs actual.
+    let mut wrong = ProofScript::new("Wrong condition step");
+    let w1 = wrong.push(Step::Same(x.clone()));
+    wrong.push(Step::ByConditionalRule {
+        rule: "cancel_add".into(),
+        bindings: bind(&[("A", x), ("B", four_a), ("C", three_a)]),
+        because_of: vec![w1],
+    });
+    let err = verify_proof(&s, &wrong).unwrap_err();
+    assert_eq!(err.category, ErrorCategory::Mismatch);
+    assert!(err.to_string().contains("Condition 1 of rule \"cancel_add\" requires proving (x + 3a = 4a + 3a)"));
 }
 
 #[test]

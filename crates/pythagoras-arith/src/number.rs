@@ -480,12 +480,10 @@ impl SignedCount {
             }
         } else {
             let min_mag = i128::MIN.unsigned_abs();
-            if mag < min_mag {
-                Some(i128::from_le_bytes(mag.to_le_bytes()).wrapping_neg())
-            } else if mag == min_mag {
-                Some(i128::MIN)
-            } else {
-                None
+            match mag.cmp(&min_mag) {
+                Ordering::Less => Some(i128::from_le_bytes(mag.to_le_bytes()).wrapping_neg()),
+                Ordering::Equal => Some(i128::MIN),
+                Ordering::Greater => None,
             }
         }
     }

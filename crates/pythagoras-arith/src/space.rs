@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use pythagoras_core::{CoreResult, Expression, Notation, Space};
+use pythagoras_core::{Claim, CoreResult, Expression, Notation, Space};
 
 fn kind_vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect()
@@ -20,6 +20,7 @@ fn kind_vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 /// - Symbols: `0` and `1` (`Amount`), `zero_diff` (`Difference`), `0_count` and `1_count` (`Count`)
 /// - Operations: `+`, `-`, `scale`, `pair`
 /// - Equality rules: `grouping`, `order`, `zero_right`, `zero_left`, `self_difference`
+/// - Conditional rules: `cancel_add` (`if A + C = B + C, then A = B`)
 /// - Distinctness rule: `absence_not_presence` (`0 != 1`)
 pub fn grained_arithmetic_space() -> CoreResult<Space> {
     let mut space = Space::new("Grained Arithmetic");
@@ -50,13 +51,13 @@ pub fn grained_arithmetic_space() -> CoreResult<Space> {
         "grouping",
         kind_vars(&[("A", "Amount"), ("B", "Amount"), ("C", "Amount")]),
         Expression::binary("+", Expression::binary("+", va.clone(), vb.clone()), vc.clone()),
-        Expression::binary("+", va.clone(), Expression::binary("+", vb.clone(), vc)),
+        Expression::binary("+", va.clone(), Expression::binary("+", vb.clone(), vc.clone())),
     )?;
     space.add_rule(
         "order",
         kind_vars(&[("A", "Amount"), ("B", "Amount")]),
         Expression::binary("+", va.clone(), vb.clone()),
-        Expression::binary("+", vb, va.clone()),
+        Expression::binary("+", vb.clone(), va.clone()),
     )?;
     space.add_rule(
         "zero_right",
@@ -73,8 +74,17 @@ pub fn grained_arithmetic_space() -> CoreResult<Space> {
     space.add_rule(
         "self_difference",
         kind_vars(&[("A", "Amount")]),
-        Expression::binary("-", va.clone(), va),
+        Expression::binary("-", va.clone(), va.clone()),
         zero_diff,
+    )?;
+    space.add_conditional_rule(
+        "cancel_add",
+        kind_vars(&[("A", "Amount"), ("B", "Amount"), ("C", "Amount")]),
+        vec![Claim::equal(
+            Expression::binary("+", va.clone(), vc.clone()),
+            Expression::binary("+", vb.clone(), vc),
+        )],
+        Claim::equal(va, vb),
     )?;
     space.add_distinct("absence_not_presence", BTreeMap::new(), zero, one)?;
 

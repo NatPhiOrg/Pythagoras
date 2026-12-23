@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use crate::error::{CoreError, CoreResult, ErrorCategory};
 use crate::expr::{Expression, TreeStructure};
-use crate::space::Space;
+use crate::space::{Claim, Space};
 
 /// A verified logical fact established by a proof step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +137,16 @@ pub enum Step {
         rule: String,
         /// Expressions plugged in for each variable of the rule.
         bindings: BTreeMap<String, Expression>,
+    },
+    /// Apply a declared conditional rule (`if [conditions], then conclusion`) once
+    /// earlier steps (`because_of`) have proved each required condition in order.
+    ByConditionalRule {
+        /// Name of the declared conditional rule.
+        rule: String,
+        /// Expressions plugged in for each variable of the rule.
+        bindings: BTreeMap<String, Expression>,
+        /// 1-based step numbers proving each "if" condition, in order.
+        because_of: Vec<usize>,
     },
     /// Tree inspection: check that `left` and `right` have the exact same tree structure.
     SameStructure {
@@ -660,6 +670,101 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
                         kind: decl.kind.clone(),
                     },
                     format!("by distinctness rule \"{rule}\""),
+                )
+            }
+            Step::ByConditionalRule { rule, bindings, because_of } => {
+                let decl = space.conditional_rule(rule).ok_or_else(|| {
+                    CoreError::new(
+                        ErrorCategory::NotDeclared,
+                        format!(
+                            "Conditional rule \"{rule}\" is not declared in space \"{}\".",
+                            space.name()
+                        ),
+                    )
+                    .at_step(step_num)
+                })?;
+                check_bindings(space, rule, &decl.vars, bindings, &script.vars, step_num)?;
+                if because_of.len() != decl.conditions.len() {
+                    return Err(CoreError::new(
+                        ErrorCategory::WrongInputCount,
+                        format!(
+                            "Conditional rule \"{rule}\" requires {} condition step(s), but was given {}.",
+                            decl.conditions.len(),
+                            because_of.len()
+                        ),
+                    )
+                    .at_step(step_num));
+                }
+                for (cond_idx, ((cond, cond_kind), &prev_step_num)) in decl
+                    .conditions
+                    .iter()
+                    .zip(&decl.condition_kinds)
+                    .zip(because_of)
+                    .enumerate()
+                {
+                    let human_cond = cond_idx.saturating_add(1);
+                    let prev = fetch_step(&verified_steps, prev_step_num, step_num)?;
+                    match cond {
+                        Claim::Equal { left, right } => {
+                            let expected_l = left.substitute(bindings);
+                            let expected_r = right.substitute(bindings);
+                            let matched = matches!(
+                                prev,
+                                Fact::Equal { left: pl, right: pr, kind: pk }
+                                    if pk == cond_kind && pl == &expected_l && pr == &expected_r
+                            );
+                            if !matched {
+                                return Err(CoreError::new(
+                                    ErrorCategory::Mismatch,
+                                    format!(
+                                        "Condition {human_cond} of rule \"{rule}\" requires proving ({} = {}), but step {prev_step_num} proved ({}).",
+                                        space.format_expr(&expected_l),
+                                        space.format_expr(&expected_r),
+                                        prev.format_in(space),
+                                    ),
+                                )
+                                .at_step(step_num));
+                            }
+                        }
+                        Claim::Distinct { left, right } => {
+                            let expected_l = left.substitute(bindings);
+                            let expected_r = right.substitute(bindings);
+                            let matched = matches!(
+                                prev,
+                                Fact::Distinct { left: pl, right: pr, kind: pk }
+                                    if pk == cond_kind && pl == &expected_l && pr == &expected_r
+                            );
+                            if !matched {
+                                return Err(CoreError::new(
+                                    ErrorCategory::Mismatch,
+                                    format!(
+                                        "Condition {human_cond} of rule \"{rule}\" requires proving ({} != {}), but step {prev_step_num} proved ({}).",
+                                        space.format_expr(&expected_l),
+                                        space.format_expr(&expected_r),
+                                        prev.format_in(space),
+                                    ),
+                                )
+                                .at_step(step_num));
+                            }
+                        }
+                    }
+                }
+                let fact = match &decl.conclusion {
+                    Claim::Equal { left, right } => Fact::Equal {
+                        left: left.substitute(bindings),
+                        right: right.substitute(bindings),
+                        kind: decl.conclusion_kind.clone(),
+                    },
+                    Claim::Distinct { left, right } => Fact::Distinct {
+                        left: left.substitute(bindings),
+                        right: right.substitute(bindings),
+                        kind: decl.conclusion_kind.clone(),
+                    },
+                };
+                let refs: Vec<String> = because_of.iter().map(|s| format!("step {s}")).collect();
+                (
+                    fact,
+                    format!("by conditional rule \"{rule}\" because of {}", refs.join(", ")),
                 )
             }
             Step::SameStructure { left, right } => {

@@ -179,6 +179,14 @@ impl Ratio {
     ) -> ArithResult<Self> {
         let (den_unit, den_count) = extract_positive_step(denominator)?;
         let (num_unit, num_count) = if numerator.is_zero() {
+            if !den_unit.is_bare() {
+                return Err(ArithError::new(
+                    ArithErrorCategory::GrainMismatch,
+                    format!(
+                        "Cannot determine the rate unit of (0) divided by ({denominator}) because zero has no grain. Use Ratio::with_unit(0, {den_count}, ...) to state the exact unit."
+                    ),
+                ));
+            }
             (Unit::bare(), SignedCount::zero())
         } else if let Some((u, c)) = numerator.single_term() {
             (u.clone(), c.clone())

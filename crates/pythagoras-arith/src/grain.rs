@@ -6,6 +6,7 @@
 //! `1 mm := 1,000 px` and `1 cm := 10 mm` resolve both `1 cm` and `10 mm` to
 //! `10,000 px`.
 
+use core::cmp::Ordering;
 use core::fmt;
 use std::collections::BTreeMap;
 
@@ -309,19 +310,23 @@ impl fmt::Display for RateUnit {
         let mut numer: Vec<String> = Vec::new();
         let mut denom: Vec<String> = Vec::new();
         for (name, &exp) in &self.factors {
-            if exp > 0 {
-                if exp == 1 {
-                    numer.push(name.clone());
-                } else {
-                    numer.push(format!("{name}^{exp}"));
+            match exp.cmp(&0) {
+                Ordering::Greater => {
+                    if exp == 1 {
+                        numer.push(name.clone());
+                    } else {
+                        numer.push(format!("{name}^{exp}"));
+                    }
                 }
-            } else if exp < 0 {
-                let mag = exp.unsigned_abs();
-                if mag == 1 {
-                    denom.push(name.clone());
-                } else {
-                    denom.push(format!("{name}^{mag}"));
+                Ordering::Less => {
+                    let mag = exp.unsigned_abs();
+                    if mag == 1 {
+                        denom.push(name.clone());
+                    } else {
+                        denom.push(format!("{name}^{mag}"));
+                    }
                 }
+                Ordering::Equal => {}
             }
         }
         let top = if numer.is_empty() { "1".to_string() } else { numer.join("·") };
@@ -420,12 +425,17 @@ impl GrainTable {
         Ok(())
     }
 
-    /// Resolve a single grain name to `(base_grain, multiplier_to_base)`.
-    /// Unregistered grains resolve cleanly to `(name, 1)`.
-    pub fn resolve_grain(&self, name: &str) -> (String, Count) {
+    /// Resolve a declared grain name to `(base_grain, multiplier_to_base)`.
+    ///
+    /// Returns [`ArithErrorCategory::NotDeclared`] if `name` has not been
+    /// registered in this table (catching unit typos such as `"mn"` instead of `"mm"`).
+    pub fn resolve_grain(&self, name: &str) -> ArithResult<(String, Count)> {
         match self.defs.get(name) {
-            Some(def) => (def.base_grain.clone(), def.to_base.clone()),
-            None => (name.to_string(), Count::one()),
+            Some(def) => Ok((def.base_grain.clone(), def.to_base.clone())),
+            None => Err(ArithError::new(
+                ArithErrorCategory::NotDeclared,
+                format!("Unit \"{name}\" is not declared in this grain table."),
+            )),
         }
     }
 
@@ -436,7 +446,7 @@ impl GrainTable {
         let mut base_unit = Unit::bare();
         let mut scale = Count::one();
         for (name, &exp) in unit.factors() {
-            let (base_name, mult) = self.resolve_grain(name);
+            let (base_name, mult) = self.resolve_grain(name)?;
             let single = Unit::single(&base_name)?.pow(exp)?;
             base_unit = base_unit.pair(&single)?;
             scale = scale.mul(&mult.pow(exp));

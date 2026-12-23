@@ -146,7 +146,7 @@ fn grain_table_resolves_convertible_units_to_shared_base_grain() {
     assert_eq!(whole_mm, Count::from(10u64));
     assert_eq!(rem_px.to_string(), "500 px");
 
-    // Zero scale factor and undeclared parents are rejected cleanly.
+    // Zero scale factor, undeclared parents, and unit typos are rejected cleanly.
     assert_eq!(
         table.add_derived("bad", 0u64, "px").unwrap_err().category,
         ArithErrorCategory::InvalidConversion
@@ -155,6 +155,10 @@ fn grain_table_resolves_convertible_units_to_shared_base_grain() {
         table.add_derived("km", 1_000u64, "m").unwrap_err().category,
         ArithErrorCategory::NotDeclared
     );
+    let typo_amount = Amount::grain(5u64, "mn").unwrap();
+    let typo_err = table.resolve_amount(&typo_amount).unwrap_err();
+    assert_eq!(typo_err.category, ArithErrorCategory::NotDeclared);
+    assert!(typo_err.to_string().contains("\"mn\""));
 }
 
 #[test]
@@ -267,6 +271,17 @@ fn unreduced_ratios_preserve_resolution_and_support_rate_units() {
     assert_eq!(accel.unit(), &accel_unit);
     assert_eq!(accel.to_string(), "47/100 px/tick^2");
 
+    // Bare zero over a bare denominator succeeds cleanly (0/10);
+    // bare zero over a grained denominator fails cleanly rather than fabricating 1/px or 1/tick.
+    let zero_bare = Ratio::from_amounts(&Amount::zero(), &Amount::bare(10u64)).unwrap();
+    assert_eq!(zero_bare.to_string(), "0/10");
+    let ambiguous_px =
+        Ratio::from_amounts(&Amount::zero(), &Amount::grain(10u64, "px").unwrap()).unwrap_err();
+    assert_eq!(ambiguous_px.category, ArithErrorCategory::GrainMismatch);
+    assert!(ambiguous_px.to_string().contains("Ratio::with_unit"));
+    let zero_speed = Ratio::with_unit(0i64, 10u64, RateUnit::parse("px/tick").unwrap()).unwrap();
+    assert_eq!(zero_speed.add(&speed).unwrap().to_string(), "47/10 px/tick");
+
     // Comparing or adding ratios with different rate units fails cleanly.
     assert_eq!(
         speed.same_proportion(&one_half).unwrap_err().category,
@@ -306,16 +321,30 @@ fn bounded_repetition_runs_finite_steps_including_discrete_tick_evolution() {
 }
 
 #[test]
-fn grained_arithmetic_space_verifies_explicit_laws_in_layer_zero() {
-    let space = grained_arithmetic_space().unwrap();
+fn grained_arithmetic_space_verifies_explicit_laws_and_cancellation_in_layer_zero() {
+    let mut space = grained_arithmetic_space().unwrap();
+    space.add_symbol("x", "Amount").unwrap();
+    space.add_symbol("3a", "Amount").unwrap();
+    space.add_symbol("4a", "Amount").unwrap();
 
     let va = Expression::var("A");
     let zero = Expression::symbol("0");
     let one = Expression::symbol("1");
+    let x = Expression::symbol("x");
+    let three_a = Expression::symbol("3a");
+    let four_a = Expression::symbol("4a");
 
-    // Prove A + 0 = 0 + A explicitly using declared rules (zero_right, zero_left, flip, chain),
-    // and cite absence_not_presence (0 != 1).
-    let mut script = ProofScript::new("Adding zero on left or right gives the same amount");
+    space
+        .add_rule(
+            "given",
+            BTreeMap::new(),
+            Expression::binary("+", x.clone(), three_a.clone()),
+            Expression::binary("+", four_a.clone(), three_a.clone()),
+        )
+        .unwrap();
+
+    // Prove A + 0 = 0 + A, cite 0 != 1, and cancel 3a from x + 3a = 4a + 3a to get x = 4a.
+    let mut script = ProofScript::new("Verify zero identity, distinctness, and cancellation");
     script.add_var("A", "Amount").unwrap();
 
     let mut bind_a = BTreeMap::new();
@@ -328,6 +357,16 @@ fn grained_arithmetic_space_verifies_explicit_laws_in_layer_zero() {
     let s5 = script.push(Step::ByDistinct {
         rule: "absence_not_presence".into(),
         bindings: BTreeMap::new(),
+    });
+    let s6 = script.push(Step::ByRule { rule: "given".into(), bindings: BTreeMap::new() });
+    let mut bind_cancel = BTreeMap::new();
+    bind_cancel.insert("A".into(), x.clone());
+    bind_cancel.insert("B".into(), four_a.clone());
+    bind_cancel.insert("C".into(), three_a);
+    let s7 = script.push(Step::ByConditionalRule {
+        rule: "cancel_add".into(),
+        bindings: bind_cancel,
+        because_of: vec![s6],
     });
 
     let verified = verify_proof(&space, &script).unwrap();
@@ -343,6 +382,10 @@ fn grained_arithmetic_space_verifies_explicit_laws_in_layer_zero() {
     assert_eq!(
         verified.fact(s5),
         Some(&Fact::Distinct { left: zero, right: one, kind: "Amount".into() })
+    );
+    assert_eq!(
+        verified.fact(s7),
+        Some(&Fact::Equal { left: x, right: four_a, kind: "Amount".into() })
     );
 }
 

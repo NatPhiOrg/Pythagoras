@@ -63,6 +63,56 @@ pub struct DistinctRule {
     pub kind: String,
 }
 
+/// One equality (`left = right`) or distinctness (`left != right`) claim used as
+/// an "if" condition or "then" conclusion of a [`ConditionalRule`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Claim {
+    /// An equality claim (`left = right`).
+    Equal {
+        /// Left-hand expression.
+        left: Expression,
+        /// Right-hand expression.
+        right: Expression,
+    },
+    /// A distinctness claim (`left != right`).
+    Distinct {
+        /// First expression.
+        left: Expression,
+        /// Second expression.
+        right: Expression,
+    },
+}
+
+impl Claim {
+    /// Build an equality claim `left = right`.
+    pub fn equal(left: Expression, right: Expression) -> Self {
+        Self::Equal { left, right }
+    }
+
+    /// Build a distinctness claim `left != right`.
+    pub fn distinct(left: Expression, right: Expression) -> Self {
+        Self::Distinct { left, right }
+    }
+}
+
+/// An explicitly declared conditional rule (`if [conditions], then conclusion`)
+/// inside a [`Space`] (for example cancellation: `if A + C = B + C, then A = B`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConditionalRule {
+    /// Human-readable rule name (for example `"cancel_add"`).
+    pub name: String,
+    /// Declared kind of every placeholder variable used in this rule.
+    pub vars: BTreeMap<String, String>,
+    /// Required "if" conditions that must be proved before this rule applies.
+    pub conditions: Vec<Claim>,
+    /// Verified kind of each condition (aligned with `conditions`).
+    pub condition_kinds: Vec<String>,
+    /// The "then" conclusion established when every condition holds.
+    pub conclusion: Claim,
+    /// Verified kind of `conclusion`.
+    pub conclusion_kind: String,
+}
+
 /// A declared algebraic space. Starts completely empty with zero assumed laws.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Space {
@@ -72,6 +122,7 @@ pub struct Space {
     ops: BTreeMap<String, Operation>,
     rules: BTreeMap<String, Rule>,
     distinct_rules: BTreeMap<String, DistinctRule>,
+    conditional_rules: BTreeMap<String, ConditionalRule>,
 }
 
 fn validate_nonempty(what: &str, name: &str) -> CoreResult<()> {
@@ -94,6 +145,7 @@ impl Space {
             ops: BTreeMap::new(),
             rules: BTreeMap::new(),
             distinct_rules: BTreeMap::new(),
+            conditional_rules: BTreeMap::new(),
         }
     }
 
@@ -267,6 +319,88 @@ impl Space {
     /// Look up a declared distinctness rule by name.
     pub fn distinct_rule(&self, name: &str) -> Option<&DistinctRule> {
         self.distinct_rules.get(name)
+    }
+
+    /// Declare a conditional rule (`if [conditions], then conclusion`) with typed
+    /// placeholder variables.
+    ///
+    /// Example: addition cancellation declares `if [A + C = B + C], then A = B`.
+    pub fn add_conditional_rule(
+        &mut self,
+        name: impl Into<String>,
+        vars: BTreeMap<String, String>,
+        conditions: Vec<Claim>,
+        conclusion: Claim,
+    ) -> CoreResult<()> {
+        let name = name.into();
+        validate_nonempty("Conditional rule", &name)?;
+        if self.conditional_rules.contains_key(&name) {
+            return Err(CoreError::new(
+                ErrorCategory::AlreadyDeclared,
+                format!(
+                    "Conditional rule \"{name}\" is already declared in space \"{}\".",
+                    self.name
+                ),
+            ));
+        }
+        if conditions.is_empty() {
+            return Err(CoreError::new(
+                ErrorCategory::WrongInputCount,
+                format!(
+                    "Conditional rule \"{name}\" must have at least one condition; use add_rule or add_distinct for unconditional rules."
+                ),
+            ));
+        }
+        for (vname, vkind) in &vars {
+            validate_nonempty("Variable", vname)?;
+            self.require_kind(vkind, &format!("Conditional rule \"{name}\" variable \"{vname}\""))?;
+        }
+        let mut condition_kinds = Vec::with_capacity(conditions.len());
+        for cond in &conditions {
+            let kind = self.check_claim(&name, &vars, cond)?;
+            condition_kinds.push(kind);
+        }
+        let conclusion_kind = self.check_claim(&name, &vars, &conclusion)?;
+        self.conditional_rules.insert(
+            name.clone(),
+            ConditionalRule {
+                name,
+                vars,
+                conditions,
+                condition_kinds,
+                conclusion,
+                conclusion_kind,
+            },
+        );
+        Ok(())
+    }
+
+    /// Look up a declared conditional rule by name.
+    pub fn conditional_rule(&self, name: &str) -> Option<&ConditionalRule> {
+        self.conditional_rules.get(name)
+    }
+
+    fn check_claim(
+        &self,
+        rule_name: &str,
+        vars: &BTreeMap<String, String>,
+        claim: &Claim,
+    ) -> CoreResult<String> {
+        match claim {
+            Claim::Equal { left, right } => self.check_pair(rule_name, vars, left, right),
+            Claim::Distinct { left, right } => {
+                if left == right {
+                    return Err(CoreError::new(
+                        ErrorCategory::Mismatch,
+                        format!(
+                            "Rule \"{rule_name}\" cannot claim an expression is distinct from itself ({}).",
+                            self.format_expr(left)
+                        ),
+                    ));
+                }
+                self.check_pair(rule_name, vars, left, right)
+            }
+        }
     }
 
     fn check_pair(

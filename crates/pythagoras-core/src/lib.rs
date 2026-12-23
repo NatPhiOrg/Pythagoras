@@ -22,4 +22,4 @@ pub mod space;
 pub use error::{CoreError, CoreResult, ErrorCategory};
 pub use expr::{Expression, TreeStructure};
 pub use proof::{verify_proof, Fact, ProofScript, Step, VerifiedProof, VerifiedStep};
-pub use space::{DistinctRule, Notation, Operation, Rule, Space};
+pub use space::{Claim, ConditionalRule, DistinctRule, Notation, Operation, Rule, Space};

@@ -40,6 +40,7 @@ A **`Space`** is a named algebraic setting declaring:
 - **Operations** — named functions with a fixed list of input kinds, one output kind, and a display notation (`Call`, `Infix` for 2 inputs, or `Prefix` for 1 input).
 - **Equality Rules (`left = right`)** — explicitly declared equations over typed placeholder variables, where both sides have the same kind.
 - **Distinctness Rules (`left != right`)** — explicitly declared non-equalities over typed placeholder variables, where both sides have the same kind and are not structurally identical.
+- **Conditional Rules (`if [conditions], then conclusion`)** — explicitly declared rules over typed placeholder variables whose `if` conditions and `then` conclusion are each an equality (`left = right`) or distinctness (`left != right`) claim (for example cancellation: `if A + C = B + C, then A = B`).
 
 A new `Space` begins completely empty. A space may inherit declarations from a parent space via `extend`, or start fresh with zero inherited laws.
 
@@ -54,6 +55,7 @@ Every proof is a finite sequence of numbered steps (`step 1`, `step 2`, ...) ins
 | `Replace(op, [s1..sn])` | Congruence | From `A_i = B_i` gives `op(A_1..A_n) = op(B_1..B_n)` |
 | `ByRule(name, bindings)` | Instantiation | Plugs well-typed expressions into a declared equality rule |
 | `ByDistinct(name, bindings)` | Distinctness | Plugs well-typed expressions into a declared distinctness rule |
+| `ByConditionalRule(name, bindings, because_of)` | Conditional Rule | Applies a declared `if ... then ...` rule once earlier steps (`because_of`) have proved every required condition |
 | `SameStructure(X, Y)` | Tree Inspection | Checks that `X` and `Y` share a kind and have the exact same tree structure |
 | `DifferentStructure(X, Y)` | Tree Inspection | Checks that `X` and `Y` share a kind and have different tree structures |
 | `Contradiction(eq, neq)` | Non-Contradiction | From `X = Y` and `X != Y` (or `Y != X`) establishes a contradiction |
@@ -84,7 +86,7 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
 ### 3.2 Grains, Units & Base-Unit Resolution
 - A **`Unit`** pairs base grain names with positive whole-number exponents (`px`, `px^2`, `px·tick`, or the bare dimensionless count `1`).
 - A **`RateUnit`** allows signed whole-number exponents for exact rates and ratios (`px/tick`, `m/s^2`, or dimensionless `1`). Multiplying rate units adds exponents; dividing rate units subtracts exponents.
-- A **`GrainTable`** optionally declares convertible unit families (for example `1 mm := 1,000 px`, `1 cm := 10 mm`). Convertible units always resolve down to their finest shared base grain (`1 cm` and `10 mm` both resolve to `10,000 px`; `1 cm^2` resolves to `100,000,000 px^2`). Zero factors and cyclic definitions are forbidden.
+- A **`GrainTable`** optionally declares convertible unit families (for example `1 mm := 1,000 px`, `1 cm := 10 mm`). Convertible units always resolve down to their finest shared base grain (`1 cm` and `10 mm` both resolve to `10,000 px`; `1 cm^2` resolves to `100,000,000 px^2`). Zero factors, cyclic definitions, and undeclared unit names (such as typos like `"mn"` instead of `"mm"`) are rejected cleanly.
 
 ### 3.3 Amount, Difference & Direction
 - **`Direction`** is the three-way outcome `Down`, `Same`, or `Up`.
