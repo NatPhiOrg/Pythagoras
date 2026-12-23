@@ -1,8 +1,8 @@
-# Project Pythagoras — Foundation (v0.1)
+# The Pythagoras Project
 
 ## Grained Mathematics & Grained Algebra
 
-The Pythagoras project is an attempt to build mathematics on discrete, algebraic foundations without the use of the continuum, infinite decimals, or floating-point approximations.
+The Pythagoras Project is an attempt to build mathematics on discrete, algebraic foundations without the use of the continuum, infinite decimals, or floating-point approximations.
 
 It does not quite fit into existing foundational frameworks. It is not Peano Arithmetic or Primitive Recursive Arithmetic (PRA): we reject unary successor games (`0, S(0), S(S(0))`), we do not treat quantities as bare dimensionless tallies, and we do not bake associativity or commutativity into the bottom of the universe. Instead, we put **general zero-law discrete algebra** at the floor and **demand explicit units (grains)** for every measured quantity.
 
