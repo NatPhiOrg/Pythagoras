@@ -1,9 +1,9 @@
-# Project Pythagoras (`ptg`) — Specification (v0.1, Layer 0)
+# Project Pythagoras (`ptg`) — Specification (v0.1, Layers 0–1)
 
 This specification defines the exact, implementation-independent rules of **Project Pythagoras** (`ptg` CLI, `.ptg` source files). It grows lockstep with the crates in this workspace so every rule in the spec is tested by code.
 
-- **Current coverage:** Layer 0 — the Zero-Law Algebraic Floor (`pythagoras-core`).
-- **Planned next layers:** Layer 1 (`pythagoras-arith`), Layer 2 (`pythagoras-lang` / `ptg` CLI), Layer 3 (`pythagoras-engine`).
+- **Current coverage:** Layer 0 — the Zero-Law Algebraic Floor (`pythagoras-core`); Layer 1 — Grained Arithmetic (`pythagoras-arith`).
+- **Planned next layers:** Layer 2 (`pythagoras-lang` / `ptg` CLI), Layer 3 (`pythagoras-engine`).
 
 ---
 
@@ -69,3 +69,42 @@ When a proof passes verification, the checker returns a sealed **`VerifiedProof`
 - It is read-only after verification and keeps a snapshot of the exact `Space` and proof variables under which it was checked.
 - Every verified step stores both its proved `Fact` and a plain-English explanation of *why* that step holds.
 - If any step in the proof derived a `Contradiction`, the record flags it (`has_contradiction`) and highlights it prominently at the top when rendered so a contradiction can never go unnoticed.
+
+---
+
+## 3. Layer 1: Grained Arithmetic (`pythagoras-arith`)
+
+Layer 1 builds the practical default space for discrete counting, measurement, and exact ratios directly on top of Layer 0. Its algebraic laws (grouping, order, zero identity, and `0 != 1`) are declared explicitly in a Layer 0 `Space` rather than hidden at the floor.
+
+### 3.1 Width-Free Whole Numbers (`Count` & `SignedCount`)
+- **`Count`** represents any finite non-negative whole number (`0, 1, 2, ...`) with no fixed hardware bit-width ceiling.
+- **`SignedCount`** represents any finite signed whole number (`..., -2, -1, 0, 1, 2, ...`) with canonical zero (no `-0`).
+- Every operation (`+`, directed `-`, `×`, exact binary long division `div_rem`, Euclidean division `div_rem_euclid`, and Euclid's `gcd`) uses finite whole-number arithmetic and displays in base-10 whole numbers—never decimal fractions.
+
+### 3.2 Grains, Units & Base-Unit Resolution
+- A **`Unit`** pairs base grain names with positive whole-number exponents (`px`, `px^2`, `px·tick`, or the bare dimensionless count `1`).
+- A **`RateUnit`** allows signed whole-number exponents for exact rates and ratios (`px/tick`, `m/s^2`, or dimensionless `1`). Multiplying rate units adds exponents; dividing rate units subtracts exponents.
+- A **`GrainTable`** optionally declares convertible unit families (for example `1 mm := 1,000 px`, `1 cm := 10 mm`). Convertible units always resolve down to their finest shared base grain (`1 cm` and `10 mm` both resolve to `10,000 px`; `1 cm^2` resolves to `100,000,000 px^2`). Zero factors and cyclic definitions are forbidden.
+
+### 3.3 Amount, Difference & Direction
+- **`Direction`** is the three-way outcome `Down`, `Same`, or `Up`.
+- **`Amount`** is a strictly non-negative multi-grain quantity (`7 a`, `1 a + 1 b`, `12 px^2`, or `0`):
+  - **Combination (`+`):** Matching grains add directly (`3 a + 4 a = 7 a`); different grains stay distinct (`1 a + 1 b = 1 a + 1 b`).
+  - **Directed Difference (`-`):** Always returns a lossless `Difference` (`5 a - 4 a = +1 a`, `4 a - 5 a = -1 a`, `1 b - 1 a = -1 a + 1 b`)—never clamping to zero.
+  - **Scaling (`scale`):** Repeats an amount by a pure `Count` (`3 × 4 px = 12 px`).
+  - **Pairing (`pair`):** Multiplies counts and pairs units (`3 px` paired with `4 px` gives `12 px^2`).
+- **`Difference`** is a signed per-grain directed change (`+1 a`, `-1 a`, `0`, `-1 a + 1 b`):
+  - Single-grain (or zero) differences have an immediate `Direction` (`Down`, `Same`, or `Up`); mixed multi-grain differences report `None` overall and per-grain directions via `direction_of`.
+  - `Amount::apply(diff)` applies a `Difference` to an `Amount`, succeeding when every grain stays non-negative and failing cleanly otherwise.
+
+### 3.4 Exact Measurement, Unreduced Ratios & Bounded Repetition
+- **`measure(total, step)`** performs exact Euclidean division on any single-grain `Amount` or `Difference` by a positive single-grain `step` of the same unit, returning `Measurement { steps, step_unit, remainder }` such that:
+  - `total = steps × step + remainder`, and
+  - `0 ≤ remainder < step`.
+  - Examples: `measure(47 mm, 10 mm)` → `4` steps, `7 mm` leftover; `measure(-47 mm, 10 mm)` → `-5` steps, `3 mm` leftover.
+  - Refining every grain by factor `k` through a `GrainTable` keeps `steps` identical and scales `remainder` by `k` (Resolution Invariance).
+- **`Ratio`** represents an exact **unreduced** pair `numerator / denominator` (`denominator > 0`) carrying a `RateUnit` (for example `20/40`, `47/10`, `47/10 px/tick`):
+  - Common factors are **never** silently divided out, preserving exact scale and resolution (`20/40` stays `20/40`).
+  - `same_proportion` and `compare_proportion` compare `A × D` against `C × B` directly without discarding resolution.
+  - `simplify()` is strictly explicit and opt-in, returning `(reduced_ratio, dropped_factor)`.
+- **`repeat(times, initial, step_fn)`** runs a finite transition `times` steps, guaranteeing termination whenever `step_fn` terminates.
