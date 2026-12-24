@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use pythagoras_lang::{compact_source, expand_source, run_source, Value};
+use pythagoras_lang::{compact_source, expand_source, run_source, Session, Value};
 
 #[test]
 fn all_example_ptg_files_run_and_verify_cleanly() {
@@ -324,6 +324,150 @@ fn audit_fixes_cover_precedence_prefix_ops_step_numbers_and_human_errors() {
     "#;
     let multi_report = run_source(multiline_rule).unwrap();
     assert_eq!(multi_report.proofs.len(), 1);
+}
+
+#[test]
+fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
+    let examples_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("examples");
+
+    // 1. All three new Layer 2B flagship examples run, check, compact, and expand cleanly!
+    for (filename, expected_checks) in [
+        ("rational_geometry.ptg", 6usize),
+        ("algebraic_extensions.ptg", 9usize),
+        ("vectors_and_automata.ptg", 8usize),
+    ] {
+        let src = fs::read_to_string(examples_dir.join(filename)).unwrap();
+        let report = run_source(&src).unwrap();
+        assert_eq!(
+            report.checks_passed, expected_checks,
+            "check count mismatch in {filename}"
+        );
+
+        let compacted = compact_source(&src).unwrap();
+        assert_eq!(
+            run_source(&compacted).unwrap().checks_passed,
+            expected_checks
+        );
+
+        let expanded = expand_source(&compacted).unwrap();
+        assert_eq!(
+            run_source(&expanded).unwrap().checks_passed,
+            expected_checks
+        );
+    }
+
+    // 2. Recursion is rejected cleanly to guarantee finite termination.
+    let rec_err = run_source(
+        r#"
+        define loop_forever(n) = loop_forever(n)
+        let x = loop_forever(1)
+        "#,
+    )
+    .unwrap_err();
+    assert!(rec_err.to_string().contains("cannot call themselves"));
+
+    // 3. Exact ordering checks (`<`, `>`, `<=`, `>=`) and out-of-bounds list offset errors.
+    let cmp_src = r#"
+        define clamp(x, hi) = if x > hi then hi else x
+        check clamp(15px, 10px) == 10px
+        check clamp(4px, 10px) == 4px
+        check 3a < 5a
+        check 5a >= 5a
+        check 1 / 3 < 1 / 2
+    "#;
+    assert_eq!(run_source(cmp_src).unwrap().checks_passed, 5);
+
+    let oob_err = run_source("let v = [10px, 20px]\nlet bad = v[2]\n").unwrap_err();
+    assert!(oob_err.to_string().contains("valid offsets: 0..1"));
+
+    // 4. Interactive REPL `Session` maintains state across bare expressions and definitions,
+    //    allows redefining functions/extensions interactively, and hints `check` on bare comparisons.
+    let mut session = Session::new().unwrap();
+    assert_eq!(session.eval_input("3a + 4a").unwrap(), vec!["= 7a"]);
+    assert_eq!(
+        session.eval_input("define eps as eps^2 = 0").unwrap(),
+        vec!["defined eps with eps^2 = 0"]
+    );
+    assert_eq!(
+        session.eval_input("define f(x) = x * x").unwrap(),
+        vec!["defined f(x)"]
+    );
+    assert_eq!(
+        session.eval_input("f(4 + eps)").unwrap(),
+        vec!["= 16 + 8*eps"]
+    );
+    assert_eq!(
+        session.eval_input("f(5) - f(4)").unwrap(),
+        vec!["= +9 (direction: up)"]
+    );
+    // Redefining in REPL works seamlessly.
+    assert_eq!(
+        session.eval_input("define f(x) = x + 1").unwrap(),
+        vec!["defined f(x)"]
+    );
+    assert_eq!(session.eval_input("f(4)").unwrap(), vec!["= 5"]);
+    let bare_cmp = session.eval_input("3a + 4a == 7a").unwrap_err();
+    assert!(bare_cmp.to_string().contains("check 3a + 4a == 7a"));
+
+    // 5. Lexical scoping: caller params & loop vars NEVER leak into callees.
+    let scope_src = r#"
+        let k = 10px
+        define add_k(x) = x + k
+        define caller(k) = add_k(1px)
+        check caller(999px) == 11px
+        check (map [1px, 2px] with k -> add_k(k)) == [11px, 12px]
+    "#;
+    assert_eq!(run_source(scope_src).unwrap().checks_passed, 2);
+
+    // 6. Strict equality transitivity & consistent return types (no silent cross-type coercion).
+    let type_consistency = r#"
+        define i as i^2 = -1
+        let z1 = 3 + i
+        let z2 = -2 + i
+        let z3 = (1 / 2) + i
+        check (base of z1) + (base of z2) == 1 / 1
+        check (base of z1) + (base of z3) == 7 / 2
+        check (base of z1) + 1 == 4 / 1
+        check 1 / (1 / 2) == 2 / 1
+        check steps of (measure 47px by 10px) == +4
+        check steps of (measure -3px by 10px) == -1
+        check (steps of (measure 47px by 10px)) + (steps of (measure -3px by 10px)) == +3
+    "#;
+    assert_eq!(run_source(type_consistency).unwrap().checks_passed, 7);
+
+    // Cross-type `==` fails with explicit kind names (never `(2) does not equal (2)`).
+    let kind_err = run_source("check simplify (6 / 3) == 2\n").unwrap_err();
+    assert!(kind_err
+        .to_string()
+        .contains("ratio (2) does not equal amount (2)"));
+
+    // 7. Catching the `2i` vs `2 * i` trap, reserved keywords, and duplicate zip vars.
+    let glued_ext_err = run_source("define i as i^2 = -1\nlet bad = 3 + 2i\n").unwrap_err();
+    assert!(glued_ext_err.to_string().contains("2 * i"));
+
+    let reserved_err = run_source("define map(x) = x\n").unwrap_err();
+    assert!(reserved_err.to_string().contains("reserved keyword"));
+
+    let dup_zip_err =
+        run_source("let bad = zip [1, 2], [3, 4] with (x, x) -> x + x\n").unwrap_err();
+    assert!(dup_zip_err.to_string().contains("same variable name"));
+
+    // 8. Formatter precedence round-trip preserves `(if ...) + 3` and `(0 to 2) + (0 to 2)`.
+    let prec_src = r#"
+        let a = (if 1 == 1 then 2 else 9) + 3
+        let b = (0 to 2) + (0 to 2)
+        check a == 5
+        check b == [0, 2, 4]
+    "#;
+    let prec_compact = compact_source(prec_src).unwrap();
+    assert_eq!(run_source(&prec_compact).unwrap().checks_passed, 2);
+    let prec_expand = expand_source(&prec_compact).unwrap();
+    assert_eq!(run_source(&prec_expand).unwrap().checks_passed, 2);
 }
 
 #[test]

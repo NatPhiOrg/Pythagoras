@@ -1,0 +1,59 @@
+# Finite 0-Based Lists, Dot Products Built from Primitives, and a 1D Cellular Automaton
+#
+# Lists use 0-based step offsets (`v[0]` = 0 steps from the start), matching
+# exact Euclidean `measure` (`0 <= remainder < N`) with zero +1/-1 fudging.
+
+grains
+{
+  base px
+}
+
+# 1. Vector operations & dot product built up from simpler primitives (not baked into a kernel)
+let u = [1px, 2px, 3px]
+let v = [4px, 5px, 6px]
+let added = u + v
+let shifted = map u with x -> x + 10px
+
+define dot(a, b) = sum of (zip a, b with (x, y) -> x pair y)
+
+# Matrix-vector multiply built in one line on top of dot
+let matrix = [
+  [1px, 0px, 2px],
+  [0px, 3px, 1px]
+]
+define matvec(rows, vec) = map rows with row -> dot(row, vec)
+let mv = matvec(matrix, v)
+
+# 2. A cyclic 1D Cellular Automaton (XOR neighbor rule: next[i] = left XOR right)
+#    Notice how 0-based `indices of` + `remainder of (measure ...)` handles cyclic
+#    wrap-around cleanly with zero off-by-one hacks!
+define wrap(idx, n) = remainder of (measure idx by n)
+define xor_bit(a, b) = if a == b then 0 else 1
+
+define ca_step(cells)
+{
+  let n = count of cells
+  map (indices of cells) with idx ->
+    xor_bit(cells[wrap(idx - 1, n)], cells[wrap(idx + 1, n)])
+}
+
+let seed = [0, 0, 1, 0, 0]
+let after_1 = ca_step(seed)
+let after_2 = repeat 2 times from seed with state -> ca_step(state)
+
+show added
+show shifted
+show dot(u, v)
+show mv
+show seed
+show after_1
+show after_2
+
+check added == [5px, 7px, 9px]
+check shifted == [11px, 12px, 13px]
+check dot(u, v) == 32px^2
+check mv == [16px^2, 21px^2]
+check after_1 == [0, 1, 0, 1, 0]
+check after_2 == [1, 0, 0, 0, 1]
+check count of seed == 5
+check indices of seed == 0 to 4

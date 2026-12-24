@@ -2,7 +2,7 @@
 //!
 //! - [`measure`] divides any single-grain [`Amount`] or [`Difference`] by a positive
 //!   same-grain step, returning exact whole steps and non-negative leftover.
-//! - [`Ratio`] is an exact **unreduced** pair `A / B` (`B > 0`) with top and bottom
+//! - [`Ratio`] is an exact **unreduced** pair `A / B` (`B != 0`) with top and bottom
 //!   [`Unit`]s (`20/40`, `47/10 px/tick`). Common numeric factors are never silently
 //!   divided out; [`Ratio::simplify`] is strictly opt-in.
 //! - [`repeat`] runs any finite step function a declared [`Count`] of times.

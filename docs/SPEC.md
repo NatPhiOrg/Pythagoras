@@ -109,6 +109,7 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
   - Matching top and bottom unit factors cancel (`mm / mm` becomes dimensionless), while neither common numeric factors nor negative denominator signs are silently altered (`20/40` stays `20/40`; `10/-5` stays `10/-5`).
   - Under stored equality (`==`), ratios with different unreduced denominators or signs—such as `8/6` and `16/12`, `20/40` and `1/2`, or `10/-5` and `-10/5`—are genuinely distinct; they only become identical after an explicit `simplify()` step (which reduces common numeric factors, normalizes negative denominators, and returns `(reduced_ratio, dropped_factor)`). Proportional comparison (`same_proportion` and `compare_proportion`) checks `A × D` against `C × B` directly (accounting for denominator sign) without altering either ratio.
 - **`repeat(times, initial, step_fn)`** runs a finite transition `times` steps, guaranteeing termination whenever `step_fn` terminates.
+- **`AlgebraicExt`** constructs exact finite 2D algebraic extensions `base + coeff * symbol` obeying `symbol^2 = square_law` (isomorphic to the 2×2 rational operator matrix `[[a, k*b], [b, a]]`), covering quarter-turns (`i^2 = -1`), tangent/formal derivatives (`eps^2 = 0`), and scaling-swap operators (`t^2 = 2`) with canonically reduced dimensionless `Ratio` components and zero floats.
 
 ---
 
@@ -119,17 +120,24 @@ Layer 2 puts one clean, human-readable syntax over both Layer 0 (`pythagoras-cor
 ### 4.1 Syntax Principles
 - **Glued grained quantities:** Whole-number counts glue directly to their units (`3a`, `47mm`, `12px^2`, `10tick`). Standalone names (`total`, `speed`, `diff`) are variables.
 - **No decimal fractions:** Any decimal literal such as `4.7` is rejected at lex time with a plain-English error suggesting an exact ratio (`47 / 10`) or a finer grain.
-- **Curly-brace blocks & parenthesized math:** `{ ... }` opens structural blocks (`grains`, `space`, `prove`, `by contradiction`), while `( ... )` groups expressions, arguments, and proof goals—leaving `[ ... ]` completely free for future lists and vectors.
-- **Explicit grouping in zero-law spaces:** Unparenthesized chains of two infix operations (such as `A ★ B ★ C`) inside a `space` or `proof` are rejected cleanly so associativity is never assumed.
+- **Curly-brace blocks, parenthesized math, and square-bracket lists:** `{ ... }` opens structural blocks (`grains`, `space`, `prove`, `define`, `by contradiction`), `( ... )` groups expressions, arguments, and proof goals, and `[ ... ]` builds finite 0-based lists (`[1px, 2px, 3px]`).
+- **Explicit grouping in zero-law spaces:** Unparenthesized chains of two infix operations (such as `A ★ B ★ C`) inside a `space` or `prove` block are rejected cleanly so associativity is never assumed.
 
 ### 4.2 Statements & Commands
 - **`grains { ... }`:** Declares base grains (`base px`) and derived conversions (`1mm = 1000px`, `1cm = 10mm`). A file may declare at most one `grains { ... }` block, and it must appear before any arithmetic statements so every quantity resolves under the same unit table; undeclared unit typos (including `0mn`) fail immediately.
-- **Arithmetic & checks:** `let`, `show`, `+`, `-`, unary `+` / `-` (explicit upward/downward `Difference`s kept strictly separate from non-negative `Amount`s), `*` (scaling / ratio product), `pair`, `/` (unreduced ratio preserving denominator sign and zero-numerator units like `0px / 10tick`), `measure ... by ...`, `simplify`, `direction`, `apply ... to ...`, bounded `repeat N times from ... with x -> ...`, and exact `check` assertions (`==`, `!=`, `same_proportion(...)`).
+- **Pure functions & algebraic extensions (`define`):**
+  - `define f(x, y) = ...` (or multi-step `define f(x, y) { let ...; expr }`): strictly pure, non-recursive functions (self-calls are rejected so every calculation terminates).
+  - `define t as t^2 = k`: declares a finite 2D algebraic operator (`i^2 = -1`, `eps^2 = 0`, `t^2 = 2`) kept strictly disjoint from physical grains, with exact `Ratio` components read by name (`base of z`, `eps of formal`, `i of z`).
+- **Arithmetic, comparisons, conditionals & 0-based lists:**
+  - `let`, `show`, `+`, `-`, unary `+` / `-` (explicit upward/downward `Difference`s kept strictly separate from non-negative `Amount`s), `*`, `pair`, `/`, `measure ... by ...`, `simplify`, `direction`, `apply ... to ...`, bounded `repeat N times from ... with x -> ...`.
+  - Pure conditionals `if <cond> then <a> else <b>` and exact `check` assertions supporting `==`, `!=`, `<`, `<=`, `>`, `>=`, and `same_proportion(...)`.
+  - Finite 0-based lists `[ ... ]` (step offsets matching `0 <= remainder < N`), subscript lookup `v[i]`, inclusive range `a to b`, element-wise `+`/`-`, `map ... with x -> ...`, `zip a, b with (x, y) -> ...`, and plain-English accessors (`count of v`, `indices of v`, `sum of v`, `steps of m`, `remainder of m`, `base of z`, `<sym> of z`).
 - **Spaces & readable/compact proofs:** `space "Name"` (with optional `starts with "Parent"` and built-in `"Grained Arithmetic"`), declaring `kind`, `symbols:` (`a, b, c : Kind`, one line per kind), `op` (`infix`, `prefix`, `call`), `rule` (unconditional or `if ... then ...`), and `distinct`. Opening `{` may sit inline or on its own aligned line.
   - Every proof opens with machine-checked goal(s): `prove (<goal>) [and (<goal>) ...] in "<Space>" [for (...)]`, and closes with an explicit `Conclusion:` citing which line established each goal (`Conclusion: (<goal>) from line <n>` or compact `Conclusion: from <n>`).
   - Steps support both **expanded** (`<n>. <claim>  by <reason>`, with natural prepositions like `by flip on line 1`, `by chain on (assumption, line 2)`, `by conflict on lines 4, 5`, `because of line 3`) and **compact** (`<n>. by <reason>`) forms.
   - Contradiction subproofs separate the starting condition (`assuming <left> = <right>`) cleanly before `{ ... }`, so derived steps inside `{ ... }` begin at `1.` and refer to the starting condition as `assumption`.
 - **CLI (`ptg`):**
+  - `ptg` / `ptg repl` — starts the interactive discrete math & proof playground.
   - `ptg run <file.ptg>` — runs calculations, checks assertions, and prints verified proofs.
   - `ptg check <file.ptg>` — verifies syntax, assertions, and proofs cleanly.
   - `ptg expand <file.ptg>` — verifies and expands both regular arithmetic (inline evaluated values, unit conversions, simplify factors, and `repeat` step traces) and proofs (aligned two-column claims, `Conclusion:` lines, and an automatic `# Terms & Rules Used` glossary).

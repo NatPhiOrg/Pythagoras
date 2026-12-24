@@ -1,31 +1,160 @@
-//! `ptg` CLI — run and check `.ptg` programs and proofs.
+//! `ptg` CLI — run, check, expand, compact, or interactively explore `.ptg` programs and proofs.
 
 use std::env;
 use std::fs;
+use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
-use pythagoras_lang::{compact_source, expand_source, run_source};
+use pythagoras_lang::{compact_source, expand_source, run_source, Session};
 
 fn print_usage() {
     println!("ptg — Project Pythagoras (Layers 0–2)");
     println!();
     println!("Usage:");
+    println!("  ptg                     Start the interactive Pythagoras playground (REPL)");
+    println!("  ptg repl                Start the interactive Pythagoras playground (REPL)");
     println!("  ptg run <file.ptg>      Run calculations, check assertions, and print proofs");
     println!("  ptg check <file.ptg>    Verify syntax, assertions, and proofs");
     println!(
-        "  ptg expand <file.ptg>   Verify and print human-readable expanded proofs + glossary"
+        "  ptg expand <file.ptg>   Verify and print human-readable expanded code/proofs + glossary"
     );
-    println!("  ptg compact <file.ptg>  Verify and print terse machine-compact proofs");
+    println!("  ptg compact <file.ptg>  Verify and print terse machine-compact code/proofs");
     println!("  ptg --help              Show this help message");
+}
+
+fn brace_balance(text: &str) -> (i64, bool) {
+    let mut depth: i64 = 0;
+    let mut saw_brace = false;
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut in_comment = false;
+    for ch in text.chars() {
+        if in_comment {
+            if ch == '\n' {
+                in_comment = false;
+            }
+            continue;
+        }
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '#' => in_comment = true,
+            '"' => in_str = true,
+            '{' => {
+                saw_brace = true;
+                depth = depth.saturating_add(1);
+            }
+            '[' | '(' => depth = depth.saturating_add(1),
+            '}' | ']' | ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    (depth, saw_brace)
+}
+
+fn needs_more_input(buffer: &str) -> bool {
+    let (depth, saw_brace) = brace_balance(buffer);
+    if depth > 0 {
+        return true;
+    }
+    if saw_brace {
+        return false;
+    }
+    let first = buffer.trim_start();
+    first == "grains"
+        || first.starts_with("space ")
+        || first.starts_with("prove ")
+        || (first.starts_with("define ") && first.contains('(') && !first.contains('='))
+}
+
+fn run_repl() -> ExitCode {
+    let mut session = match Session::new() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Failed to start session: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    println!("Pythagoras (ptg) — interactive discrete math & proof playground");
+    println!(
+        "Type any expression, `let`, `define`, `grains`, `space`, `prove`, `help`, or `quit`."
+    );
+    println!();
+
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+    let mut lines = stdin.lock().lines();
+    let mut buffer = String::new();
+
+    loop {
+        let prompt = if buffer.is_empty() { "ptg> " } else { "...> " };
+        let _ = write!(stdout, "{prompt}");
+        let _ = stdout.flush();
+
+        let Some(Ok(line)) = lines.next() else {
+            println!();
+            break;
+        };
+        let trimmed = line.trim();
+        if buffer.is_empty() {
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed == "quit" || trimmed == "exit" {
+                break;
+            }
+            if trimmed == "help" {
+                println!("Examples:");
+                println!("  3a + 4a                          # grained addition");
+                println!("  4a - 5a                          # directed difference");
+                println!("  define eps as eps^2 = 0          # exact dual / derivative operator");
+                println!("  define f(x) = x * x              # pure function");
+                println!("  f(4 + eps)                       # formal derivative: 16 + 8*eps");
+                println!("  [1px, 2px] + [3px, 4px]          # finite 0-based lists");
+                println!("  quit                             # exit playground");
+                continue;
+            }
+        }
+
+        if !buffer.is_empty() {
+            buffer.push('\n');
+        }
+        buffer.push_str(&line);
+
+        if needs_more_input(&buffer) {
+            continue;
+        }
+
+        match session.eval_input(&buffer) {
+            Ok(outputs) => {
+                for out in outputs {
+                    println!("{out}");
+                }
+            }
+            Err(e) => {
+                eprintln!("Error: {e}");
+            }
+        }
+        buffer.clear();
+    }
+
+    ExitCode::SUCCESS
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.as_slice() {
-        [] => {
-            print_usage();
-            ExitCode::SUCCESS
-        }
+        [] => run_repl(),
+        [cmd] if cmd == "repl" => run_repl(),
         [flag] if flag == "--help" || flag == "-h" => {
             print_usage();
             ExitCode::SUCCESS

@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use pythagoras_arith::{
-    grained_arithmetic_space, measure, repeat, Amount, ArithErrorCategory, Count, Difference,
-    Direction, GrainTable, Ratio, SignedCount, Unit,
+    grained_arithmetic_space, measure, repeat, AlgebraicExt, Amount, ArithErrorCategory, Count,
+    Difference, Direction, GrainTable, Ratio, SignedCount, Unit,
 };
 use pythagoras_core::{verify_proof, Expression, Fact, ProofScript, Step};
 
@@ -372,6 +372,89 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
             .unwrap_err()
             .category,
         ArithErrorCategory::DivisionByZero
+    );
+}
+
+#[test]
+fn finite_2d_algebraic_extensions_cover_complex_dual_and_pell_operators() {
+    // k = -1: 90-degree quarter-turn (exact complex arithmetic)
+    let i = AlgebraicExt::generator("i", -1i64).unwrap();
+    let z1 = AlgebraicExt::new(
+        "i",
+        -1i64,
+        Ratio::new(3i64, 1i64).unwrap(),
+        Ratio::new(2i64, 1i64).unwrap(),
+    )
+    .unwrap();
+    let z2 = AlgebraicExt::new(
+        "i",
+        -1i64,
+        Ratio::new(1i64, 1i64).unwrap(),
+        Ratio::new(-4i64, 1i64).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(z1.mul(&z2).unwrap().to_string(), "11 - 10*i");
+    assert_eq!(i.to_string(), "i");
+    assert_eq!(i.negate().to_string(), "-i");
+    assert_eq!(i.mul(&i).unwrap().to_string(), "-1 + 0*i");
+
+    // Canonical reduction prevents denominator explosion and makes PartialEq exact.
+    let unreduced_half = AlgebraicExt::new(
+        "i",
+        -1i64,
+        Ratio::new(2i64, 4i64).unwrap(),
+        Ratio::new(-2i64, 4i64).unwrap(),
+    )
+    .unwrap();
+    let reduced_half = AlgebraicExt::new(
+        "i",
+        -1i64,
+        Ratio::new(1i64, 2i64).unwrap(),
+        Ratio::new(-1i64, 2i64).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(unreduced_half, reduced_half);
+
+    // k = 0: 1-step tangent / formal derivative operator
+    let four_plus_eps = AlgebraicExt::new(
+        "eps",
+        0i64,
+        Ratio::new(4i64, 1i64).unwrap(),
+        Ratio::new(1i64, 1i64).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(four_plus_eps.to_string(), "4 + eps");
+    let squared = four_plus_eps.mul(&four_plus_eps).unwrap();
+    assert_eq!(squared.to_string(), "16 + 8*eps");
+    // Dividing by pure nilpotent (0 + 3*eps) fails cleanly (determinant = 0).
+    let zero_det = AlgebraicExt::new(
+        "eps",
+        0i64,
+        Ratio::new(0i64, 1i64).unwrap(),
+        Ratio::new(3i64, 1i64).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        squared.divide(&zero_det).unwrap_err().category,
+        ArithErrorCategory::DivisionByZero
+    );
+
+    // k = 2: finite scaling-swap operator (Pell norm a^2 - 2*b^2)
+    let pell = AlgebraicExt::new(
+        "t",
+        2i64,
+        Ratio::new(3i64, 1i64).unwrap(),
+        Ratio::new(2i64, 1i64).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pell.determinant().unwrap().to_string(), "1");
+    assert_eq!(Count::from(42u64).to_usize(), Some(42));
+    assert_eq!(Count::zero().to_usize(), Some(0));
+
+    // Mixing different extension symbols is rejected cleanly.
+    assert_eq!(
+        i.add(&pell).unwrap_err().category,
+        ArithErrorCategory::GrainMismatch
     );
 }
 

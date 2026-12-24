@@ -132,6 +132,15 @@ impl Count {
         self.limbs.as_slice() == [1]
     }
 
+    /// Convert to `usize` directly in O(1) when this count fits in a platform index.
+    pub fn to_usize(&self) -> Option<usize> {
+        match self.limbs.as_slice() {
+            [] => Some(0),
+            [n] => usize::try_from(*n).ok(),
+            _ => None,
+        }
+    }
+
     fn bit_len(&self) -> usize {
         let Some(&top) = self.limbs.last() else {
             return 0;

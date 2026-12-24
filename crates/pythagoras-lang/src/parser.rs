@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use pythagoras_core::Notation;
 
 use crate::ast::{
-    ArithExpr, CheckExpr, ConclusionItem, GrainDecl, NumberedStep, Program, ProofClaim, ProofDecl,
-    ProofReason, SpaceClaim, SpaceDecl, SpaceExpr, SpaceItem, StepRef, Stmt,
+    ArithExpr, CheckExpr, ConclusionItem, CondExpr, GrainDecl, NumberedStep, Program, ProofClaim,
+    ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceExpr, SpaceItem, StepRef, Stmt,
 };
 use crate::error::{LangError, LangResult};
 use crate::lexer::{lex, Token, TokenKind};
@@ -18,6 +18,97 @@ pub fn parse(source: &str) -> LangResult<Program> {
     parser.parse_program()
 }
 
+/// One parsed interactive REPL input: either one or more statements, or a bare expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReplInput {
+    Program(Program),
+    Expr(ArithExpr),
+}
+
+/// Parse one interactive REPL snippet as statements or as a bare arithmetic expression.
+pub(crate) fn parse_repl_input(source: &str) -> LangResult<ReplInput> {
+    let tokens = lex(source)?;
+    let mut parser = Parser { tokens, pos: 0 };
+    parser.skip_newlines();
+    if matches!(parser.peek().kind, TokenKind::Eof) {
+        return Ok(ReplInput::Program(Program {
+            statements: Vec::new(),
+        }));
+    }
+    let starts_stmt = matches!(
+        &parser.peek().kind,
+        TokenKind::Word(w)
+            if matches!(
+                w.as_str(),
+                "grains" | "let" | "define" | "show" | "check" | "space" | "prove"
+            )
+    );
+    if starts_stmt {
+        Ok(ReplInput::Program(parser.parse_program()?))
+    } else {
+        let expr = parser.parse_arith_expr()?;
+        parser.skip_newlines();
+        if !matches!(parser.peek().kind, TokenKind::Eof) {
+            let tok = &parser.peek().kind;
+            if matches!(
+                tok,
+                TokenKind::EqEq
+                    | TokenKind::NotEq
+                    | TokenKind::Lt
+                    | TokenKind::LtEq
+                    | TokenKind::Gt
+                    | TokenKind::GtEq
+            ) {
+                return Err(LangError::at(
+                    parser.line(),
+                    format!(
+                        "Unexpected {tok} after expression. Did you mean `check {}`?",
+                        source.trim()
+                    ),
+                ));
+            }
+            return Err(LangError::at(
+                parser.line(),
+                format!("Unexpected {tok} after expression."),
+            ));
+        }
+        Ok(ReplInput::Expr(expr))
+    }
+}
+
+fn is_reserved_word(word: &str) -> bool {
+    matches!(
+        word,
+        "grains"
+            | "base"
+            | "let"
+            | "define"
+            | "as"
+            | "show"
+            | "check"
+            | "same_proportion"
+            | "space"
+            | "prove"
+            | "if"
+            | "then"
+            | "else"
+            | "measure"
+            | "by"
+            | "apply"
+            | "to"
+            | "repeat"
+            | "times"
+            | "from"
+            | "with"
+            | "map"
+            | "zip"
+            | "pair"
+            | "simplify"
+            | "direction"
+            | "of"
+    )
+}
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
@@ -25,8 +116,12 @@ struct Parser {
 
 impl Parser {
     fn peek(&self) -> &Token {
+        self.peek_at(0)
+    }
+
+    fn peek_at(&self, offset: usize) -> &Token {
         self.tokens
-            .get(self.pos)
+            .get(self.pos.saturating_add(offset))
             .or_else(|| self.tokens.last())
             .unwrap_or(&EOF_TOKEN)
     }
@@ -156,6 +251,9 @@ impl Parser {
             self.expect_stmt_end()?;
             return Ok(Stmt::Let { line, name, expr });
         }
+        if self.consume_word("define") {
+            return self.parse_define(line);
+        }
         if self.consume_word("show") {
             let expr = self.parse_arith_expr()?;
             self.expect_stmt_end()?;
@@ -175,8 +273,141 @@ impl Parser {
         Err(LangError::at(
             line,
             format!(
-                "Expected a statement (grains, let, show, check, space, or prove), but found {}.",
+                "Expected a statement (grains, let, define, show, check, space, or prove), but found {}.",
                 self.peek().kind
+            ),
+        ))
+    }
+
+    fn parse_define(&mut self, line: usize) -> LangResult<Stmt> {
+        let name = self.expect_ident("name after \"define\"")?;
+        if is_reserved_word(&name) {
+            return Err(LangError::at(
+                line,
+                format!("Cannot use reserved keyword \"{name}\" as a defined name."),
+            ));
+        }
+        if matches!(self.peek().kind, TokenKind::LParen) {
+            self.advance();
+            let mut params = Vec::new();
+            if !matches!(self.peek().kind, TokenKind::RParen) {
+                loop {
+                    let param = self.expect_ident("parameter name")?;
+                    if params.contains(&param) {
+                        return Err(LangError::at(
+                            line,
+                            format!(
+                                "Function \"{name}\" declares parameter \"{param}\" more than once."
+                            ),
+                        ));
+                    }
+                    params.push(param);
+                    if !matches!(self.peek().kind, TokenKind::Comma) {
+                        break;
+                    }
+                    self.advance();
+                }
+            }
+            self.expect_token(TokenKind::RParen, "')'")?;
+            if matches!(self.peek().kind, TokenKind::Eq) {
+                self.advance();
+                let body = self.parse_arith_expr()?;
+                self.expect_stmt_end()?;
+                return Ok(Stmt::DefineFn {
+                    line,
+                    name,
+                    params,
+                    locals: Vec::new(),
+                    body,
+                });
+            }
+            self.skip_newlines();
+            self.expect_token(TokenKind::LBrace, "'=' or '{' after function parameters")?;
+            self.skip_newlines();
+            let mut locals = Vec::new();
+            while self.consume_word("let") {
+                let lline = self.line();
+                let lname = self.expect_ident("local variable name")?;
+                self.expect_token(TokenKind::Eq, "'='")?;
+                let lexpr = self.parse_arith_expr()?;
+                self.expect_stmt_end()?;
+                locals.push((lline, lname, lexpr));
+                self.skip_newlines();
+            }
+            if matches!(self.peek().kind, TokenKind::RBrace) {
+                return Err(LangError::at(
+                    self.line(),
+                    format!("Function \"{name}\" must end with a return expression before '}}'."),
+                ));
+            }
+            let body = self.parse_arith_expr()?;
+            self.expect_stmt_end()?;
+            self.skip_newlines();
+            self.expect_token(TokenKind::RBrace, "'}' to close function body")?;
+            return Ok(Stmt::DefineFn {
+                line,
+                name,
+                params,
+                locals,
+                body,
+            });
+        }
+
+        if self.consume_word("as") {
+            let lhs_sym = self.expect_ident("extension symbol")?;
+            if lhs_sym != name {
+                return Err(LangError::at(
+                    line,
+                    format!("Expected `{name}^2 = <integer>` after `define {name} as`."),
+                ));
+            }
+            let caret = self.advance();
+            if caret.kind != TokenKind::SymOp("^".to_string()) {
+                return Err(LangError::at(
+                    caret.line,
+                    format!("Expected `^2` after `{name}`, but found {}.", caret.kind),
+                ));
+            }
+            let exp_tok = self.advance();
+            if exp_tok.kind != TokenKind::Int("2".to_string()) {
+                return Err(LangError::at(
+                    exp_tok.line,
+                    format!(
+                        "Algebraic extension currently supports quadratic laws `{name}^2 = <integer>`, not exponent {}.",
+                        exp_tok.kind
+                    ),
+                ));
+            }
+            self.expect_token(TokenKind::Eq, "'='")?;
+            let mut sign = String::new();
+            if matches!(self.peek().kind, TokenKind::Minus) {
+                self.advance();
+                sign.push('-');
+            } else if matches!(self.peek().kind, TokenKind::Plus) {
+                self.advance();
+            }
+            let k_tok = self.advance();
+            let digits = match k_tok.kind {
+                TokenKind::Int(d) => d,
+                other => {
+                    return Err(LangError::at(
+                        k_tok.line,
+                        format!("Expected a whole number for `{name}^2 = ...`, but found {other}."),
+                    ));
+                }
+            };
+            self.expect_stmt_end()?;
+            return Ok(Stmt::DefineExt {
+                line,
+                symbol: name,
+                square_law: format!("{sign}{digits}"),
+            });
+        }
+
+        Err(LangError::at(
+            line,
+            format!(
+                "Expected `(...)` for a function or `as {name}^2 = <integer>` for an algebraic extension after `define {name}`."
             ),
         ))
     }
@@ -280,20 +511,45 @@ impl Parser {
             self.expect_token(TokenKind::RParen, "')'")?;
             return Ok(CheckExpr::SameProportion(left, right));
         }
+        Ok(CheckExpr::Compare(self.parse_cond_expr()?))
+    }
+
+    fn parse_cond_expr(&mut self) -> LangResult<CondExpr> {
         let left = self.parse_arith_expr()?;
         let tok = self.advance();
         match tok.kind {
-            TokenKind::EqEq => Ok(CheckExpr::Equal(left, self.parse_arith_expr()?)),
-            TokenKind::NotEq => Ok(CheckExpr::NotEqual(left, self.parse_arith_expr()?)),
+            TokenKind::EqEq => Ok(CondExpr::Equal(left, self.parse_arith_expr()?)),
+            TokenKind::NotEq => Ok(CondExpr::NotEqual(left, self.parse_arith_expr()?)),
+            TokenKind::Lt => Ok(CondExpr::Less(left, self.parse_arith_expr()?)),
+            TokenKind::LtEq => Ok(CondExpr::LessEq(left, self.parse_arith_expr()?)),
+            TokenKind::Gt => Ok(CondExpr::Greater(left, self.parse_arith_expr()?)),
+            TokenKind::GtEq => Ok(CondExpr::GreaterEq(left, self.parse_arith_expr()?)),
             other => Err(LangError::at(
                 tok.line,
-                format!("Expected '==' or '!=' in check statement, but found {other}."),
+                format!("Expected '==', '!=', '<', '<=', '>', or '>=' in comparison, but found {other}."),
             )),
         }
     }
 
     fn parse_arith_expr(&mut self) -> LangResult<ArithExpr> {
         let line = self.line();
+        if self.consume_word("if") {
+            let cond = self.parse_cond_expr()?;
+            self.skip_newlines();
+            self.expect_word("then")?;
+            self.skip_newlines();
+            let then_branch = self.parse_arith_expr()?;
+            self.skip_newlines();
+            self.expect_word("else")?;
+            self.skip_newlines();
+            let else_branch = self.parse_arith_expr()?;
+            return Ok(ArithExpr::If {
+                line,
+                cond: Box::new(cond),
+                then_branch: Box::new(then_branch),
+                else_branch: Box::new(else_branch),
+            });
+        }
         if self.consume_word("measure") {
             let total = self.parse_arith_expr()?;
             self.expect_word("by")?;
@@ -305,7 +561,7 @@ impl Parser {
             });
         }
         if self.consume_word("apply") {
-            let change = self.parse_arith_expr()?;
+            let change = self.parse_arith_add()?;
             self.expect_word("to")?;
             let target = self.parse_arith_expr()?;
             return Ok(ArithExpr::Apply {
@@ -322,6 +578,7 @@ impl Parser {
             self.expect_word("with")?;
             let var = self.expect_ident("loop variable name")?;
             self.expect_token(TokenKind::Arrow, "'->'")?;
+            self.skip_newlines();
             let body = self.parse_arith_expr()?;
             return Ok(ArithExpr::Repeat {
                 line,
@@ -331,7 +588,70 @@ impl Parser {
                 body: Box::new(body),
             });
         }
-        self.parse_arith_add()
+        if self.consume_word("map") {
+            let list = self.parse_arith_range()?;
+            self.expect_word("with")?;
+            let var = self.expect_ident("element variable name")?;
+            self.expect_token(TokenKind::Arrow, "'->'")?;
+            self.skip_newlines();
+            let body = self.parse_arith_expr()?;
+            return Ok(ArithExpr::Map {
+                line,
+                list: Box::new(list),
+                var,
+                body: Box::new(body),
+            });
+        }
+        if self.consume_word("zip") {
+            let left = self.parse_arith_range()?;
+            self.expect_token(TokenKind::Comma, "',' between zipped lists")?;
+            let right = self.parse_arith_range()?;
+            self.expect_word("with")?;
+            let grouped = matches!(self.peek().kind, TokenKind::LParen);
+            if grouped {
+                self.advance();
+            }
+            let left_var = self.expect_ident("first zip variable")?;
+            self.expect_token(TokenKind::Comma, "','")?;
+            let right_var = self.expect_ident("second zip variable")?;
+            if left_var == right_var {
+                return Err(LangError::at(
+                    line,
+                    format!(
+                        "`zip` cannot use the same variable name \"{left_var}\" for both lists."
+                    ),
+                ));
+            }
+            if grouped {
+                self.expect_token(TokenKind::RParen, "')'")?;
+            }
+            self.expect_token(TokenKind::Arrow, "'->'")?;
+            self.skip_newlines();
+            let body = self.parse_arith_expr()?;
+            return Ok(ArithExpr::Zip {
+                line,
+                left: Box::new(left),
+                right: Box::new(right),
+                left_var,
+                right_var,
+                body: Box::new(body),
+            });
+        }
+        self.parse_arith_range()
+    }
+
+    fn parse_arith_range(&mut self) -> LangResult<ArithExpr> {
+        let line = self.line();
+        let start = self.parse_arith_add()?;
+        if self.consume_word("to") {
+            let end = self.parse_arith_add()?;
+            return Ok(ArithExpr::Range {
+                line,
+                start: Box::new(start),
+                end: Box::new(end),
+            });
+        }
+        Ok(start)
     }
 
     fn parse_arith_add(&mut self) -> LangResult<ArithExpr> {
@@ -427,7 +747,38 @@ impl Parser {
                 inner: Box::new(inner),
             });
         }
-        self.parse_arith_primary()
+        if let (TokenKind::Word(prop), TokenKind::Word(of_kw)) =
+            (&self.peek().kind, &self.peek_at(1).kind)
+        {
+            if of_kw == "of" {
+                let prop = prop.clone();
+                self.advance();
+                self.advance();
+                let inner = self.parse_arith_unary()?;
+                return Ok(ArithExpr::PropOf {
+                    line,
+                    prop,
+                    inner: Box::new(inner),
+                });
+            }
+        }
+        self.parse_arith_postfix()
+    }
+
+    fn parse_arith_postfix(&mut self) -> LangResult<ArithExpr> {
+        let mut expr = self.parse_arith_primary()?;
+        while matches!(self.peek().kind, TokenKind::LBracket) {
+            let line = self.line();
+            self.advance();
+            let index = self.parse_arith_expr()?;
+            self.expect_token(TokenKind::RBracket, "']'")?;
+            expr = ArithExpr::Index {
+                line,
+                target: Box::new(expr),
+                index: Box::new(index),
+            };
+        }
+        Ok(expr)
     }
 
     fn parse_arith_primary(&mut self) -> LangResult<ArithExpr> {
@@ -444,19 +795,65 @@ impl Parser {
                 digits,
                 factors,
             }),
-            TokenKind::Word(name) => Ok(ArithExpr::Var {
-                line: tok.line,
-                name,
-            }),
+            TokenKind::Word(name) => {
+                if matches!(self.peek().kind, TokenKind::LParen) {
+                    self.advance();
+                    let mut args = Vec::new();
+                    if !matches!(self.peek().kind, TokenKind::RParen) {
+                        loop {
+                            args.push(self.parse_arith_expr()?);
+                            if !matches!(self.peek().kind, TokenKind::Comma) {
+                                break;
+                            }
+                            self.advance();
+                        }
+                    }
+                    self.expect_token(TokenKind::RParen, "')'")?;
+                    Ok(ArithExpr::Call {
+                        line: tok.line,
+                        name,
+                        args,
+                    })
+                } else {
+                    Ok(ArithExpr::Var {
+                        line: tok.line,
+                        name,
+                    })
+                }
+            }
             TokenKind::LParen => {
                 let inner = self.parse_arith_expr()?;
                 self.expect_token(TokenKind::RParen, "')'")?;
                 Ok(inner)
             }
+            TokenKind::LBracket => {
+                self.skip_newlines();
+                let mut items = Vec::new();
+                if !matches!(self.peek().kind, TokenKind::RBracket) {
+                    loop {
+                        self.skip_newlines();
+                        items.push(self.parse_arith_expr()?);
+                        self.skip_newlines();
+                        if !matches!(self.peek().kind, TokenKind::Comma) {
+                            break;
+                        }
+                        self.advance();
+                        self.skip_newlines();
+                        if matches!(self.peek().kind, TokenKind::RBracket) {
+                            break;
+                        }
+                    }
+                }
+                self.expect_token(TokenKind::RBracket, "']'")?;
+                Ok(ArithExpr::List {
+                    line: tok.line,
+                    items,
+                })
+            }
             other => Err(LangError::at(
                 tok.line,
                 format!(
-                    "Expected a number, grained quantity, variable, or '(', but found {other}."
+                    "Expected a number, grained quantity, variable, '[', or '(', but found {other}."
                 ),
             )),
         }

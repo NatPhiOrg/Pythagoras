@@ -31,6 +31,28 @@ pub enum Stmt {
         /// Right-hand expression.
         expr: ArithExpr,
     },
+    /// A pure function definition (`define f(x) = ...` or `define f(x) { ... }`).
+    DefineFn {
+        /// 1-based source line.
+        line: usize,
+        /// Function name.
+        name: String,
+        /// Parameter names.
+        params: Vec<String>,
+        /// Optional local `let` bindings inside a block body.
+        locals: Vec<(usize, String, ArithExpr)>,
+        /// Final returned expression.
+        body: ArithExpr,
+    },
+    /// An exact finite 2D algebraic extension (`define i as i^2 = -1`).
+    DefineExt {
+        /// 1-based source line.
+        line: usize,
+        /// Declared generator symbol name (e.g. `"i"`, `"eps"`, `"t"`).
+        symbol: String,
+        /// Signed integer `k` in `symbol^2 = k` (stored as text, e.g. `"-1"`, `"0"`, `"2"`).
+        square_law: String,
+    },
     /// A `show expr` output statement.
     Show {
         /// 1-based source line.
@@ -74,13 +96,28 @@ pub enum GrainDecl {
     },
 }
 
-/// An exact assertion inside `check ...`.
+/// An exact comparison used inside `if <cond> then ... else ...` and `check`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CheckExpr {
+pub enum CondExpr {
     /// `left == right`
     Equal(ArithExpr, ArithExpr),
     /// `left != right`
     NotEqual(ArithExpr, ArithExpr),
+    /// `left < right`
+    Less(ArithExpr, ArithExpr),
+    /// `left <= right`
+    LessEq(ArithExpr, ArithExpr),
+    /// `left > right`
+    Greater(ArithExpr, ArithExpr),
+    /// `left >= right`
+    GreaterEq(ArithExpr, ArithExpr),
+}
+
+/// An exact assertion inside `check ...`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckExpr {
+    /// A comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`).
+    Compare(CondExpr),
     /// `same_proportion(left, right)`
     SameProportion(ArithExpr, ArithExpr),
 }
@@ -213,6 +250,87 @@ pub enum ArithExpr {
         /// Loop state variable name.
         var: String,
         /// Next-step expression.
+        body: Box<ArithExpr>,
+    },
+    /// Pure conditional (`if cond then a else b`).
+    If {
+        /// 1-based source line.
+        line: usize,
+        /// Comparison condition.
+        cond: Box<CondExpr>,
+        /// Expression evaluated when true.
+        then_branch: Box<ArithExpr>,
+        /// Expression evaluated when false.
+        else_branch: Box<ArithExpr>,
+    },
+    /// Pure function call (`f(x, y)`).
+    Call {
+        /// 1-based source line.
+        line: usize,
+        /// Function name.
+        name: String,
+        /// Evaluated arguments.
+        args: Vec<ArithExpr>,
+    },
+    /// Finite 0-based list literal (`[1px, 2px, 3px]`).
+    List {
+        /// 1-based source line.
+        line: usize,
+        /// Ordered elements.
+        items: Vec<ArithExpr>,
+    },
+    /// 0-based list indexing (`v[0]`, `cells[i]`).
+    Index {
+        /// 1-based source line.
+        line: usize,
+        /// Target list expression.
+        target: Box<ArithExpr>,
+        /// Non-negative 0-based offset.
+        index: Box<ArithExpr>,
+    },
+    /// Inclusive integer range (`0 to 4` -> `[0, 1, 2, 3, 4]`).
+    Range {
+        /// 1-based source line.
+        line: usize,
+        /// Inclusive start whole number.
+        start: Box<ArithExpr>,
+        /// Inclusive end whole number.
+        end: Box<ArithExpr>,
+    },
+    /// Property accessor `<prop> of <expr>` (`count of v`, `indices of v`, `sum of v`,
+    /// `steps of m`, `remainder of m`, `base of z`, `<ext_sym> of z`).
+    PropOf {
+        /// 1-based source line.
+        line: usize,
+        /// Property or extension symbol name.
+        prop: String,
+        /// Target expression.
+        inner: Box<ArithExpr>,
+    },
+    /// Element-wise list transform (`map v with x -> x + 10px`).
+    Map {
+        /// 1-based source line.
+        line: usize,
+        /// Input list.
+        list: Box<ArithExpr>,
+        /// Element variable name.
+        var: String,
+        /// Transform expression.
+        body: Box<ArithExpr>,
+    },
+    /// Pairwise list combiner (`zip u, v with (x, y) -> x pair y`).
+    Zip {
+        /// 1-based source line.
+        line: usize,
+        /// Left list.
+        left: Box<ArithExpr>,
+        /// Right list.
+        right: Box<ArithExpr>,
+        /// Left element variable name.
+        left_var: String,
+        /// Right element variable name.
+        right_var: String,
+        /// Combiner expression.
         body: Box<ArithExpr>,
     },
 }

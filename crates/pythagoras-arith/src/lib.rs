@@ -8,6 +8,7 @@
 //! - **Explicit Layer 0 bridge:** [`grained_arithmetic_space`].
 
 pub mod error;
+pub mod extension;
 pub mod grain;
 pub mod measure;
 pub mod number;
@@ -15,6 +16,7 @@ pub mod quantity;
 pub mod space;
 
 pub use error::{ArithError, ArithErrorCategory, ArithResult};
+pub use extension::AlgebraicExt;
 pub use grain::{GrainTable, Unit};
 pub use measure::{measure, repeat, Measurement, Ratio};
 pub use number::{Count, SignedCount};

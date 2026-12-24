@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use pythagoras_core::{Expression, Fact, Notation, Space, VerifiedProof, VerifiedStep};
 
 use crate::ast::{
-    format_unit_factors, ArithExpr, CheckExpr, GrainDecl, NumberedStep, Program, ProofClaim,
-    ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceItem, StepRef, Stmt,
+    format_unit_factors, ArithExpr, CheckExpr, CondExpr, GrainDecl, NumberedStep, Program,
+    ProofClaim, ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceItem, StepRef, Stmt,
 };
 use crate::error::LangResult;
 use crate::eval::{eval_program_with_notes, StmtNote};
@@ -85,6 +85,39 @@ fn render_program(
                 blocks.push(lines.join("\n"));
                 i = i.saturating_add(1);
             }
+            Stmt::DefineFn {
+                name,
+                params,
+                locals,
+                body,
+                ..
+            } => {
+                if locals.is_empty() {
+                    blocks.push(format!(
+                        "define {name}({}) = {}",
+                        params.join(", "),
+                        fmt_arith(body)
+                    ));
+                } else {
+                    let mut lines = vec![
+                        format!("define {name}({})", params.join(", ")),
+                        "{".to_string(),
+                    ];
+                    for (_, lname, lexpr) in locals {
+                        lines.push(format!("  let {lname} = {}", fmt_arith(lexpr)));
+                    }
+                    lines.push(format!("  {}", fmt_arith(body)));
+                    lines.push("}".to_string());
+                    blocks.push(lines.join("\n"));
+                }
+                i = i.saturating_add(1);
+            }
+            Stmt::DefineExt {
+                symbol, square_law, ..
+            } => {
+                blocks.push(format!("define {symbol} as {symbol}^2 = {square_law}"));
+                i = i.saturating_add(1);
+            }
             Stmt::Space(space) => {
                 blocks.push(fmt_space_decl(space));
                 i = i.saturating_add(1);
@@ -115,8 +148,7 @@ fn render_arith_group(stmts: &[Stmt], notes: &[StmtNote], expanded: bool) -> Str
             Stmt::Let { name, expr, .. } => format!("let {name} = {}", fmt_arith(expr)),
             Stmt::Show { expr, .. } => format!("show {}", fmt_arith(expr)),
             Stmt::Check { check, .. } => match check {
-                CheckExpr::Equal(a, b) => format!("check {} == {}", fmt_arith(a), fmt_arith(b)),
-                CheckExpr::NotEqual(a, b) => format!("check {} != {}", fmt_arith(a), fmt_arith(b)),
+                CheckExpr::Compare(cond) => format!("check {}", fmt_cond(cond)),
                 CheckExpr::SameProportion(a, b) => {
                     format!("check same_proportion({}, {})", fmt_arith(a), fmt_arith(b))
                 }
@@ -754,6 +786,39 @@ fn fmt_proof_claim_ast(claim: &ProofClaim) -> String {
     }
 }
 
+fn arith_prec(expr: &ArithExpr) -> u8 {
+    match expr {
+        ArithExpr::If { .. }
+        | ArithExpr::Measure { .. }
+        | ArithExpr::Apply { .. }
+        | ArithExpr::Repeat { .. }
+        | ArithExpr::Map { .. }
+        | ArithExpr::Zip { .. } => 0,
+        ArithExpr::Range { .. } => 1,
+        ArithExpr::Add { .. } | ArithExpr::Sub { .. } => 2,
+        ArithExpr::Mul { .. } | ArithExpr::Div { .. } | ArithExpr::Pair { .. } => 3,
+        ArithExpr::Pos { .. }
+        | ArithExpr::Neg { .. }
+        | ArithExpr::Simplify { .. }
+        | ArithExpr::Direction { .. }
+        | ArithExpr::PropOf { .. } => 4,
+        ArithExpr::Int { .. }
+        | ArithExpr::Grained { .. }
+        | ArithExpr::Var { .. }
+        | ArithExpr::Call { .. }
+        | ArithExpr::List { .. }
+        | ArithExpr::Index { .. } => 5,
+    }
+}
+
+fn fmt_child(expr: &ArithExpr, min_prec: u8) -> String {
+    if arith_prec(expr) < min_prec {
+        format!("({})", fmt_arith(expr))
+    } else {
+        fmt_arith(expr)
+    }
+}
+
 fn fmt_arith(expr: &ArithExpr) -> String {
     match expr {
         ArithExpr::Int { digits, .. } => digits.clone(),
@@ -761,30 +826,30 @@ fn fmt_arith(expr: &ArithExpr) -> String {
             digits, factors, ..
         } => format!("{digits}{}", format_unit_factors(factors)),
         ArithExpr::Var { name, .. } => name.clone(),
-        ArithExpr::Pos { inner, .. } => format!("+{}", fmt_arith_atom(inner)),
-        ArithExpr::Neg { inner, .. } => format!("-{}", fmt_arith_atom(inner)),
+        ArithExpr::Pos { inner, .. } => format!("+{}", fmt_child(inner, 5)),
+        ArithExpr::Neg { inner, .. } => format!("-{}", fmt_child(inner, 5)),
         ArithExpr::Add { left, right, .. } => {
-            format!("{} + {}", fmt_arith(left), fmt_arith(right))
+            format!("{} + {}", fmt_child(left, 2), fmt_child(right, 2))
         }
         ArithExpr::Sub { left, right, .. } => {
-            format!("{} - {}", fmt_arith(left), fmt_arith_atom(right))
+            format!("{} - {}", fmt_child(left, 2), fmt_child(right, 3))
         }
         ArithExpr::Mul { left, right, .. } => {
-            format!("{} * {}", fmt_arith_atom(left), fmt_arith_atom(right))
+            format!("{} * {}", fmt_child(left, 3), fmt_child(right, 3))
         }
         ArithExpr::Pair { left, right, .. } => {
-            format!("{} pair {}", fmt_arith_atom(left), fmt_arith_atom(right))
+            format!("{} pair {}", fmt_child(left, 3), fmt_child(right, 4))
         }
         ArithExpr::Div { left, right, .. } => {
-            format!("{} / {}", fmt_arith_atom(left), fmt_arith_atom(right))
+            format!("{} / {}", fmt_child(left, 3), fmt_child(right, 4))
         }
         ArithExpr::Measure { total, step, .. } => {
             format!("measure {} by {}", fmt_arith(total), fmt_arith(step))
         }
-        ArithExpr::Simplify { inner, .. } => format!("simplify {}", fmt_arith_atom(inner)),
-        ArithExpr::Direction { inner, .. } => format!("direction {}", fmt_arith_atom(inner)),
+        ArithExpr::Simplify { inner, .. } => format!("simplify {}", fmt_child(inner, 4)),
+        ArithExpr::Direction { inner, .. } => format!("direction {}", fmt_child(inner, 4)),
         ArithExpr::Apply { change, target, .. } => {
-            format!("apply {} to {}", fmt_arith_atom(change), fmt_arith(target))
+            format!("apply {} to {}", fmt_child(change, 2), fmt_arith(target))
         }
         ArithExpr::Repeat {
             times,
@@ -798,14 +863,62 @@ fn fmt_arith(expr: &ArithExpr) -> String {
             fmt_arith(start),
             fmt_arith(body)
         ),
+        ArithExpr::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => format!(
+            "if {} then {} else {}",
+            fmt_cond(cond),
+            fmt_arith(then_branch),
+            fmt_arith(else_branch)
+        ),
+        ArithExpr::Call { name, args, .. } => {
+            let rendered: Vec<String> = args.iter().map(fmt_arith).collect();
+            format!("{name}({})", rendered.join(", "))
+        }
+        ArithExpr::List { items, .. } => {
+            let rendered: Vec<String> = items.iter().map(fmt_arith).collect();
+            format!("[{}]", rendered.join(", "))
+        }
+        ArithExpr::Index { target, index, .. } => {
+            format!("{}[{}]", fmt_child(target, 5), fmt_arith(index))
+        }
+        ArithExpr::Range { start, end, .. } => {
+            format!("{} to {}", fmt_child(start, 2), fmt_child(end, 2))
+        }
+        ArithExpr::PropOf { prop, inner, .. } => format!("{prop} of {}", fmt_child(inner, 4)),
+        ArithExpr::Map {
+            list, var, body, ..
+        } => format!(
+            "map {} with {var} -> {}",
+            fmt_child(list, 1),
+            fmt_arith(body)
+        ),
+        ArithExpr::Zip {
+            left,
+            right,
+            left_var,
+            right_var,
+            body,
+            ..
+        } => format!(
+            "zip {}, {} with ({left_var}, {right_var}) -> {}",
+            fmt_child(left, 1),
+            fmt_child(right, 1),
+            fmt_arith(body)
+        ),
     }
 }
 
-fn fmt_arith_atom(expr: &ArithExpr) -> String {
-    match expr {
-        ArithExpr::Int { .. } | ArithExpr::Grained { .. } | ArithExpr::Var { .. } => {
-            fmt_arith(expr)
-        }
-        _ => format!("({})", fmt_arith(expr)),
+fn fmt_cond(cond: &CondExpr) -> String {
+    match cond {
+        CondExpr::Equal(a, b) => format!("{} == {}", fmt_arith(a), fmt_arith(b)),
+        CondExpr::NotEqual(a, b) => format!("{} != {}", fmt_arith(a), fmt_arith(b)),
+        CondExpr::Less(a, b) => format!("{} < {}", fmt_arith(a), fmt_arith(b)),
+        CondExpr::LessEq(a, b) => format!("{} <= {}", fmt_arith(a), fmt_arith(b)),
+        CondExpr::Greater(a, b) => format!("{} > {}", fmt_arith(a), fmt_arith(b)),
+        CondExpr::GreaterEq(a, b) => format!("{} >= {}", fmt_arith(a), fmt_arith(b)),
     }
 }

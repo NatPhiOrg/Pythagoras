@@ -11,6 +11,6 @@ pub mod lexer;
 pub mod parser;
 
 pub use error::{LangError, LangResult};
-pub use eval::{eval_program, run_source, RunReport, Value};
+pub use eval::{eval_program, run_source, RunReport, Session, Value};
 pub use format::{compact_source, expand_source};
 pub use parser::parse;

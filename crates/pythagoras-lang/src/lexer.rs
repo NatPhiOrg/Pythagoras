@@ -41,6 +41,10 @@ pub enum TokenKind {
     LBrace,
     /// `}`
     RBrace,
+    /// `[`
+    LBracket,
+    /// `]`
+    RBracket,
     /// `(`
     LParen,
     /// `)`
@@ -57,6 +61,14 @@ pub enum TokenKind {
     EqEq,
     /// `!=`
     NotEq,
+    /// `<=`
+    LtEq,
+    /// `>=`
+    GtEq,
+    /// `<`
+    Lt,
+    /// `>`
+    Gt,
     /// `=`
     Eq,
     /// `+`
@@ -83,6 +95,8 @@ impl fmt::Display for TokenKind {
             Self::SymOp(s) => write!(f, "'{s}'"),
             Self::LBrace => write!(f, "'{{'"),
             Self::RBrace => write!(f, "'}}'"),
+            Self::LBracket => write!(f, "'['"),
+            Self::RBracket => write!(f, "']'"),
             Self::LParen => write!(f, "'('"),
             Self::RParen => write!(f, "')'"),
             Self::Comma => write!(f, "','"),
@@ -91,6 +105,10 @@ impl fmt::Display for TokenKind {
             Self::Arrow => write!(f, "'->'"),
             Self::EqEq => write!(f, "'=='"),
             Self::NotEq => write!(f, "'!='"),
+            Self::LtEq => write!(f, "'<='"),
+            Self::GtEq => write!(f, "'>='"),
+            Self::Lt => write!(f, "'<'"),
+            Self::Gt => write!(f, "'>'"),
             Self::Eq => write!(f, "'='"),
             Self::Plus => write!(f, "'+'"),
             Self::Minus => write!(f, "'-'"),
@@ -141,6 +159,20 @@ pub fn lex(source: &str) -> LangResult<Vec<Token>> {
                 tokens.push(Token {
                     line,
                     kind: TokenKind::RBrace,
+                });
+                i = i.saturating_add(1);
+            }
+            '[' => {
+                tokens.push(Token {
+                    line,
+                    kind: TokenKind::LBracket,
+                });
+                i = i.saturating_add(1);
+            }
+            ']' => {
+                tokens.push(Token {
+                    line,
+                    kind: TokenKind::RBracket,
                 });
                 i = i.saturating_add(1);
             }
@@ -242,6 +274,36 @@ pub fn lex(source: &str) -> LangResult<Vec<Token>> {
                         line,
                         "Unexpected '!' (did you mean '!=' for distinctness?).",
                     ));
+                }
+            }
+            '<' => {
+                if chars.get(i.saturating_add(1)) == Some(&'=') {
+                    tokens.push(Token {
+                        line,
+                        kind: TokenKind::LtEq,
+                    });
+                    i = i.saturating_add(2);
+                } else {
+                    tokens.push(Token {
+                        line,
+                        kind: TokenKind::Lt,
+                    });
+                    i = i.saturating_add(1);
+                }
+            }
+            '>' => {
+                if chars.get(i.saturating_add(1)) == Some(&'=') {
+                    tokens.push(Token {
+                        line,
+                        kind: TokenKind::GtEq,
+                    });
+                    i = i.saturating_add(2);
+                } else {
+                    tokens.push(Token {
+                        line,
+                        kind: TokenKind::Gt,
+                    });
+                    i = i.saturating_add(1);
                 }
             }
             '"' => {
