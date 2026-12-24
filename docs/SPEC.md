@@ -38,9 +38,10 @@ A **`Space`** is a named algebraic setting declaring:
 - **Kinds** — named discrete types (for example `Amount`, `Difference`, `Rotation`).
 - **Symbols** — concrete constants, each assigned one declared kind.
 - **Operations** — named functions with a fixed list of input kinds, one output kind, and a display notation (`Call`, `Infix` for 2 inputs, or `Prefix` for 1 input).
-- **Equality Rules (`left = right`)** — explicitly declared equations over typed placeholder variables, where both sides have the same kind.
-- **Distinctness Rules (`left != right`)** — explicitly declared non-equalities over typed placeholder variables, where both sides have the same kind and are not structurally identical.
-- **Conditional Rules (`if [conditions], then conclusion`)** — explicitly declared rules over typed placeholder variables whose `if` conditions and `then` conclusion are each an equality (`left = right`) or distinctness (`left != right`) claim (for example cancellation: `if A + C = B + C, then A = B`).
+- **Rules** — one uniform structure covering all declared laws over typed placeholder variables:
+  - an optional list of `if` conditions (each a `Claim::Equal` or `Claim::Distinct`; empty for unconditional rules), and
+  - one `then` conclusion (`Claim::Equal` for equality rules, `Claim::Distinct` for distinctness rules).
+  - Unconditional equality (`add_rule`), unconditional distinctness (`add_distinct`), and conditional `if ... then ...` laws (`add_if_then`, such as cancellation `if A + C = B + C, then A = B`) all share one rule namespace.
 
 A new `Space` begins completely empty. A space may inherit declarations from a parent space via `extend`, or start fresh with zero inherited laws.
 
@@ -53,9 +54,7 @@ Every proof is a finite sequence of numbered steps (`step 1`, `step 2`, ...) ins
 | `Flip(step)` | Symmetry | Swaps the two sides of a previous `Equal`, `Distinct`, `SameStructure`, or `DifferentStructure` step |
 | `Chain(s1, s2)` | Transitivity | From `X = Y` and `Y = Z` gives `X = Z`; from `X = Y` and `Y != Z` (or `X != Y` and `Y = Z`) gives `X != Z` |
 | `Replace(op, [s1..sn])` | Congruence | From `A_i = B_i` gives `op(A_1..A_n) = op(B_1..B_n)` |
-| `ByRule(name, bindings)` | Instantiation | Plugs well-typed expressions into a declared equality rule |
-| `ByDistinct(name, bindings)` | Distinctness | Plugs well-typed expressions into a declared distinctness rule |
-| `ByConditionalRule(name, bindings, because_of)` | Conditional Rule | Applies a declared `if ... then ...` rule once earlier steps (`because_of`) have proved every required condition |
+| `ByRule(name, bindings, because_of)` | Rule Application | Applies any declared rule (equality, distinctness, or conditional `if ... then ...` once prior `because_of` steps have proved every condition) |
 | `SameStructure(X, Y)` | Tree Inspection | Checks that `X` and `Y` share a kind and have the exact same tree structure |
 | `DifferentStructure(X, Y)` | Tree Inspection | Checks that `X` and `Y` share a kind and have different tree structures |
 | `Contradiction(eq, neq)` | Non-Contradiction | From `X = Y` and `X != Y` (or `Y != X`) establishes a contradiction |
@@ -76,16 +75,15 @@ When a proof passes verification, the checker returns a sealed **`VerifiedProof`
 
 ## 3. Layer 1: Grained Arithmetic (`pythagoras-arith`)
 
-Layer 1 builds the practical default space for discrete counting, measurement, and exact ratios directly on top of Layer 0. Its algebraic laws (grouping, order, zero identity, and `0 != 1`) are declared explicitly in a Layer 0 `Space` rather than hidden at the floor.
+Layer 1 builds the practical default space for discrete counting, measurement, and exact ratios directly on top of Layer 0. Its algebraic laws (grouping, order, zero identity, cancellation, and `0 != 1`) are declared explicitly in a Layer 0 `Space` rather than hidden at the floor.
 
 ### 3.1 Width-Free Whole Numbers (`Count` & `SignedCount`)
 - **`Count`** represents any finite non-negative whole number (`0, 1, 2, ...`) with no fixed hardware bit-width ceiling.
 - **`SignedCount`** represents any finite signed whole number (`..., -2, -1, 0, 1, 2, ...`) with canonical zero (no `-0`).
-- Every operation (`+`, directed `-`, `×`, exact binary long division `div_rem`, Euclidean division `div_rem_euclid`, and Euclid's `gcd`) uses finite whole-number arithmetic and displays in base-10 whole numbers—never decimal fractions.
+- Every operation (`+`, directed `-`, `×`, binary long division `div_rem`, Euclidean division `div_rem_euclid`, and Euclid's `gcd`) uses finite whole-number arithmetic and displays in base-10 whole numbers—never decimal fractions.
 
 ### 3.2 Grains, Units & Base-Unit Resolution
-- A **`Unit`** pairs base grain names with positive whole-number exponents (`px`, `px^2`, `px·tick`, or the bare dimensionless count `1`).
-- A **`RateUnit`** allows signed whole-number exponents for exact rates and ratios (`px/tick`, `m/s^2`, or dimensionless `1`). Multiplying rate units adds exponents; dividing rate units subtracts exponents.
+- A **`Unit`** pairs base grain names with positive whole-number exponents (`px`, `px^2`, `px·tick`, or the bare dimensionless unit `1`).
 - A **`GrainTable`** optionally declares convertible unit families (for example `1 mm := 1,000 px`, `1 cm := 10 mm`). Convertible units always resolve down to their finest shared base grain (`1 cm` and `10 mm` both resolve to `10,000 px`; `1 cm^2` resolves to `100,000,000 px^2`). Zero factors, cyclic definitions, and undeclared unit names (such as typos like `"mn"` instead of `"mm"`) are rejected cleanly.
 
 ### 3.3 Amount, Difference & Direction
@@ -105,8 +103,8 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
   - `0 ≤ remainder < step`.
   - Examples: `measure(47 mm, 10 mm)` → `4` steps, `7 mm` leftover; `measure(-47 mm, 10 mm)` → `-5` steps, `3 mm` leftover.
   - Refining every grain by factor `k` through a `GrainTable` keeps `steps` identical and scales `remainder` by `k` (Resolution Invariance).
-- **`Ratio`** represents an exact **unreduced** pair `numerator / denominator` (`denominator > 0`) carrying a `RateUnit` (for example `20/40`, `47/10`, `47/10 px/tick`):
-  - Common factors are **never** silently divided out, preserving exact scale and resolution (`20/40` stays `20/40`).
+- **`Ratio`** represents an exact **unreduced** pair `numerator / denominator` (`denominator > 0`) carrying top and bottom `Unit`s (for example `20/40`, `47/10`, `47/10 px/tick`):
+  - Matching top and bottom unit factors cancel (`mm / mm` becomes dimensionless), while common numeric factors are **never** silently divided out, preserving exact scale and resolution (`20/40` stays `20/40`).
   - `same_proportion` and `compare_proportion` compare `A × D` against `C × B` directly without discarding resolution.
   - `simplify()` is strictly explicit and opt-in, returning `(reduced_ratio, dropped_factor)`.
 - **`repeat(times, initial, step_fn)`** runs a finite transition `times` steps, guaranteeing termination whenever `step_fn` terminates.

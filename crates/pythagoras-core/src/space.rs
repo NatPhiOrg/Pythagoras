@@ -1,8 +1,12 @@
 //! Declared algebraic spaces (Layer 0: zero laws assumed by default).
 //!
-//! A [`Space`] declares the kinds (types), symbols, operations, equality rules,
-//! and distinctness rules of a mathematical world. Nothing—not even associativity
-//! or commutativity—is assumed unless explicitly declared.
+//! A [`Space`] declares the kinds, symbols, operations, and rules of a
+//! mathematical world. Nothing—not even associativity or commutativity—is
+//! assumed unless explicitly declared.
+//!
+//! Every rule in a space has one uniform shape: an optional list of `if`
+//! conditions (`conditions`, empty for unconditional laws) and one `then`
+//! conclusion (`Claim::Equal` or `Claim::Distinct`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,14 +20,14 @@ pub enum Notation {
     Call,
     /// Binary infix with clear parentheses around compound inputs: `(A then B) then C`.
     Infix,
-    /// Unary prefix: `-(x)` or `-x`.
+    /// Unary prefix: `-(e2 · e1)`.
     Prefix,
 }
 
 /// A declared operation inside a [`Space`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operation {
-    /// Operation name (for example `"+"`, `"then"`, `"neg"`, `"pair"`).
+    /// Operation name (for example `"+"`, `"then"`, `"pair"`).
     pub name: String,
     /// Expected kind for each input position.
     pub inputs: Vec<String>,
@@ -33,38 +37,8 @@ pub struct Operation {
     pub notation: Notation,
 }
 
-/// An explicitly declared equality rule (`left = right`) inside a [`Space`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rule {
-    /// Human-readable rule name (for example `"grouping"`, `"order"`, `"flip_product"`).
-    pub name: String,
-    /// Declared kind of every placeholder variable used in `left` or `right`.
-    pub vars: BTreeMap<String, String>,
-    /// Left-hand side of the equation.
-    pub left: Expression,
-    /// Right-hand side of the equation.
-    pub right: Expression,
-    /// Common kind of both sides.
-    pub kind: String,
-}
-
-/// An explicitly declared distinctness rule (`left != right`) inside a [`Space`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DistinctRule {
-    /// Human-readable name (for example `"absence_is_not_presence"`).
-    pub name: String,
-    /// Declared kind of every placeholder variable used in `left` or `right`.
-    pub vars: BTreeMap<String, String>,
-    /// First expression.
-    pub left: Expression,
-    /// Second expression guaranteed not to equal `left`.
-    pub right: Expression,
-    /// Common kind of both expressions.
-    pub kind: String,
-}
-
-/// One equality (`left = right`) or distinctness (`left != right`) claim used as
-/// an "if" condition or "then" conclusion of a [`ConditionalRule`].
+/// One equality (`left = right`) or distinctness (`left != right`) claim used in
+/// a [`Rule`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Claim {
     /// An equality claim (`left = right`).
@@ -93,17 +67,46 @@ impl Claim {
     pub fn distinct(left: Expression, right: Expression) -> Self {
         Self::Distinct { left, right }
     }
+
+    /// Substitute variable bindings into both sides of this claim.
+    pub fn substitute(&self, bindings: &BTreeMap<String, Expression>) -> Self {
+        match self {
+            Self::Equal { left, right } => {
+                Self::Equal { left: left.substitute(bindings), right: right.substitute(bindings) }
+            }
+            Self::Distinct { left, right } => Self::Distinct {
+                left: left.substitute(bindings),
+                right: right.substitute(bindings),
+            },
+        }
+    }
+
+    /// Format this claim in plain English inside `space`.
+    pub fn format_in(&self, space: &Space) -> String {
+        match self {
+            Self::Equal { left, right } => {
+                format!("{} = {}", space.format_expr(left), space.format_expr(right))
+            }
+            Self::Distinct { left, right } => {
+                format!("{} != {}", space.format_expr(left), space.format_expr(right))
+            }
+        }
+    }
 }
 
-/// An explicitly declared conditional rule (`if [conditions], then conclusion`)
-/// inside a [`Space`] (for example cancellation: `if A + C = B + C, then A = B`).
+/// An explicitly declared rule inside a [`Space`].
+///
+/// Covers all three forms with one structure:
+/// - Unconditional equality (`conditions` empty, `conclusion` is `Equal`)
+/// - Unconditional distinctness (`conditions` empty, `conclusion` is `Distinct`)
+/// - Conditional `if ... then ...` rule (`conditions` non-empty)
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConditionalRule {
-    /// Human-readable rule name (for example `"cancel_add"`).
+pub struct Rule {
+    /// Human-readable rule name (for example `"order"`, `"cancel_add"`).
     pub name: String,
     /// Declared kind of every placeholder variable used in this rule.
     pub vars: BTreeMap<String, String>,
-    /// Required "if" conditions that must be proved before this rule applies.
+    /// Required "if" conditions (empty for unconditional rules).
     pub conditions: Vec<Claim>,
     /// Verified kind of each condition (aligned with `conditions`).
     pub condition_kinds: Vec<String>,
@@ -121,14 +124,12 @@ pub struct Space {
     symbols: BTreeMap<String, String>,
     ops: BTreeMap<String, Operation>,
     rules: BTreeMap<String, Rule>,
-    distinct_rules: BTreeMap<String, DistinctRule>,
-    conditional_rules: BTreeMap<String, ConditionalRule>,
 }
 
 fn validate_nonempty(what: &str, name: &str) -> CoreResult<()> {
     if name.trim().is_empty() {
         return Err(CoreError::new(
-            ErrorCategory::InvalidName,
+            ErrorCategory::InvalidInput,
             format!("{what} name cannot be empty."),
         ));
     }
@@ -144,12 +145,10 @@ impl Space {
             symbols: BTreeMap::new(),
             ops: BTreeMap::new(),
             rules: BTreeMap::new(),
-            distinct_rules: BTreeMap::new(),
-            conditional_rules: BTreeMap::new(),
         }
     }
 
-    /// Create a new space by inheriting all declarations from `parent`.
+    /// Create a new space inheriting all declarations from `self`.
     pub fn extend(&self, new_name: impl Into<String>) -> Self {
         let mut child = self.clone();
         child.name = new_name.into();
@@ -189,7 +188,7 @@ impl Space {
         Ok(())
     }
 
-    /// Declare a concrete symbol belonging to a declared kind (for example `"0"` of kind `"Amount"`).
+    /// Declare a concrete symbol belonging to a declared kind.
     pub fn add_symbol(
         &mut self,
         symbol: impl Into<String>,
@@ -232,7 +231,7 @@ impl Space {
         self.require_kind(&output, &format!("Operation \"{name}\" output"))?;
         if notation == Notation::Infix && inputs.len() != 2 {
             return Err(CoreError::new(
-                ErrorCategory::WrongInputCount,
+                ErrorCategory::InvalidInput,
                 format!(
                     "Infix operation \"{name}\" must take exactly 2 inputs, but declared {}.",
                     inputs.len()
@@ -241,7 +240,7 @@ impl Space {
         }
         if notation == Notation::Prefix && inputs.len() != 1 {
             return Err(CoreError::new(
-                ErrorCategory::WrongInputCount,
+                ErrorCategory::InvalidInput,
                 format!(
                     "Prefix operation \"{name}\" must take exactly 1 input, but declared {}.",
                     inputs.len()
@@ -257,7 +256,7 @@ impl Space {
         self.ops.get(name)
     }
 
-    /// Declare an equality rule (`left = right`) with typed placeholder variables.
+    /// Declare an unconditional equality rule (`left = right`).
     pub fn add_rule(
         &mut self,
         name: impl Into<String>,
@@ -265,25 +264,10 @@ impl Space {
         left: Expression,
         right: Expression,
     ) -> CoreResult<()> {
-        let name = name.into();
-        validate_nonempty("Rule", &name)?;
-        if self.rules.contains_key(&name) {
-            return Err(CoreError::new(
-                ErrorCategory::AlreadyDeclared,
-                format!("Rule \"{name}\" is already declared in space \"{}\".", self.name),
-            ));
-        }
-        let kind = self.check_pair(&name, &vars, &left, &right)?;
-        self.rules.insert(name.clone(), Rule { name, vars, left, right, kind });
-        Ok(())
+        self.insert_rule(name.into(), vars, Vec::new(), Claim::equal(left, right))
     }
 
-    /// Look up a declared equality rule by name.
-    pub fn rule(&self, name: &str) -> Option<&Rule> {
-        self.rules.get(name)
-    }
-
-    /// Declare a distinctness rule (`left != right`) with typed placeholder variables.
+    /// Declare an unconditional distinctness rule (`left != right`).
     pub fn add_distinct(
         &mut self,
         name: impl Into<String>,
@@ -291,41 +275,13 @@ impl Space {
         left: Expression,
         right: Expression,
     ) -> CoreResult<()> {
-        let name = name.into();
-        validate_nonempty("Distinctness rule", &name)?;
-        if self.distinct_rules.contains_key(&name) {
-            return Err(CoreError::new(
-                ErrorCategory::AlreadyDeclared,
-                format!(
-                    "Distinctness rule \"{name}\" is already declared in space \"{}\".",
-                    self.name
-                ),
-            ));
-        }
-        if left == right {
-            return Err(CoreError::new(
-                ErrorCategory::Mismatch,
-                format!(
-                    "Distinctness rule \"{name}\" cannot claim an expression is distinct from itself ({}).",
-                    self.format_expr(&left)
-                ),
-            ));
-        }
-        let kind = self.check_pair(&name, &vars, &left, &right)?;
-        self.distinct_rules.insert(name.clone(), DistinctRule { name, vars, left, right, kind });
-        Ok(())
+        self.insert_rule(name.into(), vars, Vec::new(), Claim::distinct(left, right))
     }
 
-    /// Look up a declared distinctness rule by name.
-    pub fn distinct_rule(&self, name: &str) -> Option<&DistinctRule> {
-        self.distinct_rules.get(name)
-    }
-
-    /// Declare a conditional rule (`if [conditions], then conclusion`) with typed
-    /// placeholder variables.
+    /// Declare a conditional rule (`if [conditions], then conclusion`).
     ///
-    /// Example: addition cancellation declares `if [A + C = B + C], then A = B`.
-    pub fn add_conditional_rule(
+    /// Example: `if [A + C = B + C], then A = B`.
+    pub fn add_if_then(
         &mut self,
         name: impl Into<String>,
         vars: BTreeMap<String, String>,
@@ -333,51 +289,50 @@ impl Space {
         conclusion: Claim,
     ) -> CoreResult<()> {
         let name = name.into();
-        validate_nonempty("Conditional rule", &name)?;
-        if self.conditional_rules.contains_key(&name) {
-            return Err(CoreError::new(
-                ErrorCategory::AlreadyDeclared,
-                format!(
-                    "Conditional rule \"{name}\" is already declared in space \"{}\".",
-                    self.name
-                ),
-            ));
-        }
         if conditions.is_empty() {
             return Err(CoreError::new(
-                ErrorCategory::WrongInputCount,
+                ErrorCategory::InvalidInput,
                 format!(
                     "Conditional rule \"{name}\" must have at least one condition; use add_rule or add_distinct for unconditional rules."
                 ),
             ));
         }
+        self.insert_rule(name, vars, conditions, conclusion)
+    }
+
+    fn insert_rule(
+        &mut self,
+        name: String,
+        vars: BTreeMap<String, String>,
+        conditions: Vec<Claim>,
+        conclusion: Claim,
+    ) -> CoreResult<()> {
+        validate_nonempty("Rule", &name)?;
+        if self.rules.contains_key(&name) {
+            return Err(CoreError::new(
+                ErrorCategory::AlreadyDeclared,
+                format!("Rule \"{name}\" is already declared in space \"{}\".", self.name),
+            ));
+        }
         for (vname, vkind) in &vars {
             validate_nonempty("Variable", vname)?;
-            self.require_kind(vkind, &format!("Conditional rule \"{name}\" variable \"{vname}\""))?;
+            self.require_kind(vkind, &format!("Rule \"{name}\" variable \"{vname}\""))?;
         }
         let mut condition_kinds = Vec::with_capacity(conditions.len());
         for cond in &conditions {
-            let kind = self.check_claim(&name, &vars, cond)?;
-            condition_kinds.push(kind);
+            condition_kinds.push(self.check_claim(&name, &vars, cond)?);
         }
         let conclusion_kind = self.check_claim(&name, &vars, &conclusion)?;
-        self.conditional_rules.insert(
+        self.rules.insert(
             name.clone(),
-            ConditionalRule {
-                name,
-                vars,
-                conditions,
-                condition_kinds,
-                conclusion,
-                conclusion_kind,
-            },
+            Rule { name, vars, conditions, condition_kinds, conclusion, conclusion_kind },
         );
         Ok(())
     }
 
-    /// Look up a declared conditional rule by name.
-    pub fn conditional_rule(&self, name: &str) -> Option<&ConditionalRule> {
-        self.conditional_rules.get(name)
+    /// Look up any declared rule (equality, distinctness, or conditional) by name.
+    pub fn rule(&self, name: &str) -> Option<&Rule> {
+        self.rules.get(name)
     }
 
     fn check_claim(
@@ -386,33 +341,18 @@ impl Space {
         vars: &BTreeMap<String, String>,
         claim: &Claim,
     ) -> CoreResult<String> {
-        match claim {
-            Claim::Equal { left, right } => self.check_pair(rule_name, vars, left, right),
-            Claim::Distinct { left, right } => {
-                if left == right {
-                    return Err(CoreError::new(
-                        ErrorCategory::Mismatch,
-                        format!(
-                            "Rule \"{rule_name}\" cannot claim an expression is distinct from itself ({}).",
-                            self.format_expr(left)
-                        ),
-                    ));
-                }
-                self.check_pair(rule_name, vars, left, right)
-            }
-        }
-    }
-
-    fn check_pair(
-        &self,
-        rule_name: &str,
-        vars: &BTreeMap<String, String>,
-        left: &Expression,
-        right: &Expression,
-    ) -> CoreResult<String> {
-        for (vname, vkind) in vars {
-            validate_nonempty("Variable", vname)?;
-            self.require_kind(vkind, &format!("Rule \"{rule_name}\" variable \"{vname}\""))?;
+        let (left, right, is_distinct) = match claim {
+            Claim::Equal { left, right } => (left, right, false),
+            Claim::Distinct { left, right } => (left, right, true),
+        };
+        if is_distinct && left == right {
+            return Err(CoreError::new(
+                ErrorCategory::InvalidInput,
+                format!(
+                    "Rule \"{rule_name}\" cannot claim an expression is distinct from itself ({}).",
+                    self.format_expr(left)
+                ),
+            ));
         }
         let left_kind = self.check_expr(left, vars)?;
         let right_kind = self.check_expr(right, vars)?;
@@ -429,8 +369,7 @@ impl Space {
         Ok(left_kind)
     }
 
-    /// Check that `expr` is well-typed in this space under variable bindings `var_kinds`,
-    /// returning its inferred kind.
+    /// Check that `expr` is well-typed in this space under variable bindings `var_kinds`.
     pub fn check_expr(
         &self,
         expr: &Expression,
@@ -462,7 +401,7 @@ impl Space {
                 })?;
                 if args.len() != decl.inputs.len() {
                     return Err(CoreError::new(
-                        ErrorCategory::WrongInputCount,
+                        ErrorCategory::InvalidInput,
                         format!(
                             "Operation \"{op}\" expects {} input(s), but was given {}.",
                             decl.inputs.len(),
@@ -488,8 +427,7 @@ impl Space {
         }
     }
 
-    /// Format an expression for humans using this space's declared notations and explicit parentheses
-    /// so grouping is always unmistakable.
+    /// Format an expression for humans using declared notations and explicit parentheses.
     pub fn format_expr(&self, expr: &Expression) -> String {
         match expr {
             Expression::Symbol(name) | Expression::Variable(name) => format_atom(name),
@@ -498,13 +436,14 @@ impl Space {
                 let notation = self.ops.get(op).map_or(Notation::Call, |o| o.notation);
                 match (notation, args.as_slice()) {
                     (Notation::Infix, [left, right]) => {
-                        let l = self.format_grouped(left);
-                        let r = self.format_grouped(right);
-                        format!("{l} {op_display} {r}")
+                        format!(
+                            "{} {op_display} {}",
+                            self.format_grouped(left),
+                            self.format_grouped(right),
+                        )
                     }
                     (Notation::Prefix, [inner]) => {
-                        let x = self.format_grouped(inner);
-                        format!("{op_display}{x}")
+                        format!("{op_display}{}", self.format_grouped(inner))
                     }
                     _ => {
                         let rendered: Vec<String> =
@@ -516,8 +455,7 @@ impl Space {
         }
     }
 
-    /// Format an expression for humans, wrapping compound expressions in parentheses
-    /// so they stand out cleanly inside surrounding text or larger operations.
+    /// Format an expression for humans, wrapping compound expressions in parentheses.
     pub fn format_grouped(&self, expr: &Expression) -> String {
         let s = self.format_expr(expr);
         if expr.is_compound() {

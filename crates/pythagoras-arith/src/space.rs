@@ -1,9 +1,4 @@
 //! Explicit Layer 0 [`Space`] declaration for Grained Arithmetic.
-//!
-//! In Project Pythagoras, Layer 0 (`pythagoras-core`) assumes zero algebraic laws.
-//! [`grained_arithmetic_space`] declares the practical default arithmetic space
-//! explicitly—grouping, order, zero identity, self-difference, and `0 != 1`—so
-//! Layer 0 proofs can reason over grained arithmetic with every assumption visible.
 
 use std::collections::BTreeMap;
 
@@ -15,13 +10,10 @@ fn kind_vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// Build the explicitly declared Layer 0 [`Space`] for Grained Arithmetic.
 ///
-/// Declares:
-/// - Kinds: `Amount`, `Difference`, `Count`
-/// - Symbols: `0` and `1` (`Amount`), `zero_diff` (`Difference`), `0_count` and `1_count` (`Count`)
-/// - Operations: `+`, `-`, `scale`, `pair`
-/// - Equality rules: `grouping`, `order`, `zero_right`, `zero_left`, `self_difference`
-/// - Conditional rules: `cancel_add` (`if A + C = B + C, then A = B`)
-/// - Distinctness rule: `absence_not_presence` (`0 != 1`)
+/// Declares kinds (`Amount`, `Difference`, `Count`), operations (`+`, `-`, `scale`, `pair`),
+/// equality rules (`grouping`, `order`, `zero_right`, `zero_left`, `self_difference`),
+/// conditional cancellation (`cancel_add`: `if A + C = B + C, then A = B`),
+/// and distinctness (`absence_not_presence`: `0 != 1`).
 pub fn grained_arithmetic_space() -> CoreResult<Space> {
     let mut space = Space::new("Grained Arithmetic");
 
@@ -32,8 +24,6 @@ pub fn grained_arithmetic_space() -> CoreResult<Space> {
     space.add_symbol("0", "Amount")?;
     space.add_symbol("1", "Amount")?;
     space.add_symbol("zero_diff", "Difference")?;
-    space.add_symbol("0_count", "Count")?;
-    space.add_symbol("1_count", "Count")?;
 
     space.add_op("+", vec!["Amount".into(), "Amount".into()], "Amount", Notation::Infix)?;
     space.add_op("-", vec!["Amount".into(), "Amount".into()], "Difference", Notation::Infix)?;
@@ -77,7 +67,7 @@ pub fn grained_arithmetic_space() -> CoreResult<Space> {
         Expression::binary("-", va.clone(), va.clone()),
         zero_diff,
     )?;
-    space.add_conditional_rule(
+    space.add_if_then(
         "cancel_add",
         kind_vars(&[("A", "Amount"), ("B", "Amount"), ("C", "Amount")]),
         vec![Claim::equal(

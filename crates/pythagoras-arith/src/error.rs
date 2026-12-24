@@ -14,26 +14,16 @@ pub struct ArithError {
 /// High-level error categories in Layer 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ArithErrorCategory {
-    /// A grain or unit name was empty or contained unsupported characters.
-    InvalidName,
-    /// A grain or derived unit was declared twice in the same [`crate::GrainTable`].
-    AlreadyDeclared,
-    /// A referenced unit has not been declared in the active [`crate::GrainTable`].
-    NotDeclared,
-    /// A unit conversion factor was zero or invalid.
-    InvalidConversion,
-    /// An operation required matching grains/units, but received different ones.
+    /// An input name, number string, conversion factor, or multi-grain shape was invalid.
+    InvalidInput,
+    /// A unit name has not been declared in the active [`crate::GrainTable`].
+    UnknownUnit,
+    /// An operation required matching units, but received different ones.
     GrainMismatch,
-    /// An operation required a single-grain quantity, but received a multi-grain sum.
-    NotSingleGrain,
     /// Attempted to measure or divide by zero.
     DivisionByZero,
     /// Applying a directed difference would push an [`crate::Amount`] below zero.
     NegativeAmount,
-    /// A base-10 whole number or unit expression could not be parsed.
-    ParseError,
-    /// A unit exponent exceeded the supported integer range.
-    ExponentOverflow,
 }
 
 impl ArithError {

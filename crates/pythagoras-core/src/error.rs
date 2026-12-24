@@ -16,22 +16,16 @@ pub struct CoreError {
 /// High-level error categories in Layer 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCategory {
-    /// A name was empty or invalid.
-    InvalidName,
-    /// A symbol, kind, operation, or rule was declared twice.
+    /// A name, input count, binding, or declaration was invalid.
+    InvalidInput,
+    /// A kind, symbol, operation, rule, or variable was declared twice.
     AlreadyDeclared,
-    /// A referenced kind, symbol, variable, operation, or rule does not exist in this space.
+    /// A referenced kind, symbol, variable, operation, or rule does not exist.
     NotDeclared,
-    /// An operation received the wrong number of inputs.
-    WrongInputCount,
-    /// An expression's kind did not match what an operation, rule, or binding expected.
+    /// An expression's kind did not match what an operation, rule, or step expected.
     KindMismatch,
-    /// A rule instantiation omitted a required variable or supplied an unknown one.
-    BindingError,
-    /// A proof step referenced a step number that does not exist yet or has the wrong fact kind.
-    InvalidProofStep,
-    /// Two chained or contradicted expressions did not actually match.
-    Mismatch,
+    /// A proof step was invalid or did not match the required expressions.
+    InvalidProof,
 }
 
 impl CoreError {

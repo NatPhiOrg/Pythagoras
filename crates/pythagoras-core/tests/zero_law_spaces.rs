@@ -34,18 +34,16 @@ fn zero_law_trees_preserve_grouping_and_order() {
     let ab = Expression::binary("★", a.clone(), b.clone());
     let ba = Expression::binary("★", b.clone(), a.clone());
     let left_grouped = Expression::binary("★", ab.clone(), c.clone());
-    let right_grouped = Expression::binary("★", a.clone(), Expression::binary("★", b.clone(), c.clone()));
+    let right_grouped =
+        Expression::binary("★", a.clone(), Expression::binary("★", b.clone(), c.clone()));
 
-    // Direct tree-structure inspection requires zero algebraic laws.
     assert_eq!(left_grouped.compare_structure(&left_grouped), TreeStructure::Same);
     assert_eq!(left_grouped.compare_structure(&right_grouped), TreeStructure::Different);
     assert_eq!(ab.compare_structure(&ba), TreeStructure::Different);
 
-    // Clear parentheses make grouping unmistakable to human readers.
     assert_eq!(trees.format_expr(&left_grouped), "(a ★ b) ★ c");
     assert_eq!(trees.format_expr(&right_grouped), "a ★ (b ★ c)");
 
-    // Reflexivity (`Same`) and explicit tree-structure checks work with zero declared laws.
     let mut script = ProofScript::new("Inspect zero-law trees");
     script.push(Step::Same(left_grouped.clone()));
     script.push(Step::SameStructure { left: left_grouped.clone(), right: left_grouped.clone() });
@@ -81,28 +79,27 @@ fn zero_law_trees_preserve_grouping_and_order() {
     );
 
     let rendered = verified.render();
-    assert!(rendered.contains("step 2: ((a ★ b) ★ c) has the same tree structure as ((a ★ b) ★ c)  [by inspecting tree structure]"));
-    assert!(rendered.contains("step 3: ((a ★ b) ★ c) has a different tree structure from (a ★ (b ★ c))  [by inspecting tree structure]"));
+    assert!(rendered.contains(
+        "step 2: ((a ★ b) ★ c) has the same tree structure as ((a ★ b) ★ c)  [by inspecting tree structure]"
+    ));
+    assert!(rendered.contains(
+        "step 3: ((a ★ b) ★ c) has a different tree structure from (a ★ (b ★ c))  [by inspecting tree structure]"
+    ));
 
-    // Misstating SameStructure or DifferentStructure fails cleanly.
     let mut wrong_same = ProofScript::new("Wrongly claim same tree structure");
-    wrong_same.push(Step::SameStructure { left: left_grouped.clone(), right: right_grouped });
+    wrong_same.push(Step::SameStructure { left: left_grouped, right: right_grouped });
     let err = verify_proof(&trees, &wrong_same).unwrap_err();
-    assert_eq!(err.category, ErrorCategory::Mismatch);
+    assert_eq!(err.category, ErrorCategory::InvalidProof);
     assert!(err.to_string().contains("built differently"));
 
     let mut wrong_diff = ProofScript::new("Wrongly claim different tree structure");
     wrong_diff.push(Step::DifferentStructure { left: ab.clone(), right: ab });
     let err = verify_proof(&trees, &wrong_diff).unwrap_err();
-    assert_eq!(err.category, ErrorCategory::Mismatch);
+    assert_eq!(err.category, ErrorCategory::InvalidProof);
     assert!(err.to_string().contains("exact same tree structure"));
 
-    // Attempting to invoke an undeclared grouping rule fails cleanly in plain English.
     let mut bad = ProofScript::new("Sneak in associativity");
-    bad.push(Step::ByRule {
-        rule: "grouping".into(),
-        bindings: bind(&[("A", a), ("B", b), ("C", c)]),
-    });
+    bad.push(Step::by_rule("grouping", bind(&[("A", a), ("B", b), ("C", c)])));
     let err = verify_proof(&trees, &bad).unwrap_err();
     assert_eq!(err.category, ErrorCategory::NotDeclared);
     assert_eq!(err.step, Some(1));
@@ -121,7 +118,6 @@ fn order_without_grouping_rock_paper_scissors() {
 
     let va = Expression::var("A");
     let vb = Expression::var("B");
-    // Order does not matter (commutative), but grouping is NOT declared (non-associative).
     rps.add_rule(
         "order",
         vars(&[("A", "Move"), ("B", "Move")]),
@@ -146,10 +142,7 @@ fn order_without_grouping_rock_paper_scissors() {
     );
 
     let mut script = ProofScript::new("Order works while brackets stay distinct");
-    script.push(Step::ByRule {
-        rule: "order".into(),
-        bindings: bind(&[("A", rock.clone()), ("B", paper.clone())]),
-    });
+    script.push(Step::by_rule("order", bind(&[("A", rock.clone()), ("B", paper.clone())])));
     script.push(Step::DifferentStructure { left: left_bracket, right: right_bracket });
     let verified = verify_proof(&rps, &script).unwrap();
     assert_eq!(
@@ -161,12 +154,8 @@ fn order_without_grouping_rock_paper_scissors() {
         })
     );
 
-    // Grouping is not declared in Rock Paper Scissors.
     let mut bad = ProofScript::new("Try to regroup matches");
-    bad.push(Step::ByRule {
-        rule: "grouping".into(),
-        bindings: bind(&[("A", rock), ("B", paper), ("C", scissors)]),
-    });
+    bad.push(Step::by_rule("grouping", bind(&[("A", rock), ("B", paper), ("C", scissors)])));
     assert_eq!(verify_proof(&rps, &bad).unwrap_err().category, ErrorCategory::NotDeclared);
 }
 
@@ -184,7 +173,6 @@ fn grouping_without_order_path_composition() {
     let va = Expression::var("A");
     let vb = Expression::var("B");
     let vc = Expression::var("C");
-    // Grouping (associativity) is declared, but order (commutativity) is NOT declared.
     paths
         .add_rule(
             "grouping",
@@ -199,21 +187,14 @@ fn grouping_without_order_path_composition() {
     let up = Expression::symbol("up");
 
     let mut script = ProofScript::new("Regroup three steps");
-    script.push(Step::ByRule {
-        rule: "grouping".into(),
-        bindings: bind(&[("A", north.clone()), ("B", east.clone()), ("C", up.clone())]),
-    });
+    script.push(Step::by_rule("grouping", bind(&[("A", north.clone()), ("B", east.clone()), ("C", up)])));
     let verified = verify_proof(&paths, &script).unwrap();
     assert!(verified
         .render()
         .contains("(north then east) then up = north then (east then up)  [by rule \"grouping\"]"));
 
-    // Order is not declared.
     let mut bad = ProofScript::new("Try to swap north and east");
-    bad.push(Step::ByRule {
-        rule: "order".into(),
-        bindings: bind(&[("A", north), ("B", east)]),
-    });
+    bad.push(Step::by_rule("order", bind(&[("A", north), ("B", east)])));
     assert_eq!(verify_proof(&paths, &bad).unwrap_err().category, ErrorCategory::NotDeclared);
 }
 
@@ -229,13 +210,13 @@ fn two_light_switches_separate_paths_from_effects() {
     room.add_op("effect", vec!["Path".into()], "Effect", Notation::Call)
         .unwrap();
 
-    let a_then_b = Expression::binary("then", Expression::symbol("flip_A"), Expression::symbol("flip_B"));
-    let b_then_a = Expression::binary("then", Expression::symbol("flip_B"), Expression::symbol("flip_A"));
+    let a_then_b =
+        Expression::binary("then", Expression::symbol("flip_A"), Expression::symbol("flip_B"));
+    let b_then_a =
+        Expression::binary("then", Expression::symbol("flip_B"), Expression::symbol("flip_A"));
 
-    // As paths of actions, the two orders are distinct.
     room.add_distinct("different_action_order", BTreeMap::new(), a_then_b.clone(), b_then_a.clone())
         .unwrap();
-    // As room outcomes, both paths leave the exact same lights on.
     room.add_rule(
         "same_lights_on",
         BTreeMap::new(),
@@ -245,17 +226,15 @@ fn two_light_switches_separate_paths_from_effects() {
     .unwrap();
 
     let mut script = ProofScript::new("Different paths, same room effect");
-    script.push(Step::DifferentStructure { left: a_then_b.clone(), right: b_then_a.clone() });
-    script.push(Step::ByDistinct {
-        rule: "different_action_order".into(),
-        bindings: BTreeMap::new(),
-    });
-    script.push(Step::ByRule { rule: "same_lights_on".into(), bindings: BTreeMap::new() });
+    script.push(Step::DifferentStructure { left: a_then_b, right: b_then_a });
+    script.push(Step::by_rule("different_action_order", BTreeMap::new()));
+    script.push(Step::by_rule("same_lights_on", BTreeMap::new()));
 
     let verified = verify_proof(&room, &script).unwrap();
     assert!(!verified.has_contradiction());
     let rendered = verified.render();
-    assert!(rendered.contains("(flip_A then flip_B) has a different tree structure from (flip_B then flip_A)"));
+    assert!(rendered
+        .contains("(flip_A then flip_B) has a different tree structure from (flip_B then flip_A)"));
     assert!(rendered.contains("flip_A then flip_B != flip_B then flip_A"));
     assert!(rendered.contains("effect(flip_A then flip_B) = effect(flip_B then flip_A)"));
 }
@@ -275,8 +254,8 @@ fn non_commutative_clifford_space_checks_anti_commutation() {
 
     let e1 = Expression::symbol("e1");
     let e2 = Expression::symbol("e2");
-    let e1_e2 = Expression::binary("·", e1.clone(), e2.clone());
-    let e2_e1 = Expression::binary("·", e2.clone(), e1.clone());
+    let e1_e2 = Expression::binary("·", e1, e2);
+    let e2_e1 = Expression::binary("·", Expression::symbol("e2"), Expression::symbol("e1"));
     let neg_e2_e1 = Expression::unary("-", e2_e1.clone());
 
     clifford
@@ -289,9 +268,9 @@ fn non_commutative_clifford_space_checks_anti_commutation() {
     assert_eq!(clifford.format_expr(&neg_e2_e1), "-(e2 · e1)");
 
     let mut script = ProofScript::new("Flip anti-commutation and check distinctness");
-    let s1 = script.push(Step::ByRule { rule: "anti_commute".into(), bindings: BTreeMap::new() });
+    let s1 = script.push(Step::by_rule("anti_commute", BTreeMap::new()));
     let s2 = script.push(Step::Flip(s1));
-    let _s3 = script.push(Step::ByDistinct { rule: "order_matters".into(), bindings: BTreeMap::new() });
+    let _s3 = script.push(Step::by_rule("order_matters", BTreeMap::new()));
     let verified = verify_proof(&clifford, &script).unwrap();
 
     assert_eq!(
@@ -316,7 +295,6 @@ fn declared_associative_commutative_space_proves_reordering_and_keeps_structure_
     let vb = Expression::var("B");
     let vc = Expression::var("C");
 
-    // Explicitly declare grouping (associativity) and order (commutativity).
     add_space
         .add_rule(
             "grouping",
@@ -334,7 +312,6 @@ fn declared_associative_commutative_space_proves_reordering_and_keeps_structure_
         )
         .unwrap();
 
-    // Prove (A + B) + C = C + (B + A) for any amounts A, B, C, while noting their tree structures differ.
     let mut script = ProofScript::new("Reverse three combined amounts");
     script.add_var("A", "Amount").unwrap();
     script.add_var("B", "Amount").unwrap();
@@ -343,27 +320,19 @@ fn declared_associative_commutative_space_proves_reordering_and_keeps_structure_
     let ab = Expression::binary("+", va.clone(), vb.clone());
     let ba = Expression::binary("+", vb.clone(), va.clone());
 
-    let s1 = script.push(Step::ByRule {
-        rule: "order".into(),
-        bindings: bind(&[("A", ab.clone()), ("B", vc.clone())]),
-    });
+    let s1 = script.push(Step::by_rule("order", bind(&[("A", ab.clone()), ("B", vc.clone())])));
     let s2 = script.push(Step::Same(vc.clone()));
-    let s3 = script.push(Step::ByRule {
-        rule: "order".into(),
-        bindings: bind(&[("A", va.clone()), ("B", vb.clone())]),
-    });
+    let s3 = script.push(Step::by_rule("order", bind(&[("A", va.clone()), ("B", vb.clone())])));
     let s4 = script.push(Step::Replace { op: "+".into(), steps: vec![s2, s3] });
     let s5 = script.push(Step::Chain(s1, s4));
     let _s6 = script.push(Step::DifferentStructure { left: ab.clone(), right: ba.clone() });
 
     let verified = verify_proof(&add_space, &script).unwrap();
-    let expected_left = Expression::binary("+", ab.clone(), vc.clone());
-    let expected_right = Expression::binary("+", vc, ba.clone());
     assert_eq!(
         verified.fact(s5),
         Some(&Fact::Equal {
-            left: expected_left,
-            right: expected_right,
+            left: Expression::binary("+", ab.clone(), vc.clone()),
+            right: Expression::binary("+", vc, ba.clone()),
             kind: "Amount".into(),
         })
     );
@@ -371,21 +340,19 @@ fn declared_associative_commutative_space_proves_reordering_and_keeps_structure_
 
     let rendered = verified.render();
     assert!(rendered.contains("step 5: (A + B) + C = C + (B + A)  [by chaining step 1 and step 4]"));
-    assert!(rendered.contains("step 6: (A + B) has a different tree structure from (B + A)  [by inspecting tree structure]"));
+    assert!(rendered.contains(
+        "step 6: (A + B) has a different tree structure from (B + A)  [by inspecting tree structure]"
+    ));
 
-    // Different tree structure NEVER contradicts value equality.
     let mut bad_contra = ProofScript::new("Confuse tree structure with distinctness");
     bad_contra.add_var("A", "Amount").unwrap();
     bad_contra.add_var("B", "Amount").unwrap();
-    let eq_step = bad_contra.push(Step::ByRule {
-        rule: "order".into(),
-        bindings: bind(&[("A", va), ("B", vb)]),
-    });
+    let eq_step = bad_contra.push(Step::by_rule("order", bind(&[("A", va), ("B", vb)])));
     let struct_step = bad_contra.push(Step::DifferentStructure { left: ab, right: ba });
     bad_contra.push(Step::Contradiction { equal_step: eq_step, distinct_step: struct_step });
 
     let err = verify_proof(&add_space, &bad_contra).unwrap_err();
-    assert_eq!(err.category, ErrorCategory::InvalidProofStep);
+    assert_eq!(err.category, ErrorCategory::InvalidProof);
     assert!(err.to_string().contains("different tree structures does not contradict value equality"));
 }
 
@@ -406,16 +373,14 @@ fn chain_carries_distinctness_across_equalities_but_forbids_distinct_chains() {
 
     s.add_rule("add_zero", BTreeMap::new(), one_plus_zero.clone(), one.clone())
         .unwrap();
-    s.add_distinct("one_not_zero", BTreeMap::new(), one.clone(), zero.clone())
+    s.add_distinct("one_not_zero", BTreeMap::new(), one, zero.clone())
         .unwrap();
-    s.add_distinct("zero_not_two", BTreeMap::new(), zero.clone(), two.clone())
+    s.add_distinct("zero_not_two", BTreeMap::new(), zero.clone(), two)
         .unwrap();
 
-    // Equal + Distinct -> Distinct: (1+0 = 1) and (1 != 0) gives (1+0 != 0).
-    // Distinct + Equal -> Distinct: (0 != 1) and (1 = 1+0) gives (0 != 1+0).
     let mut script = ProofScript::new("Carry distinctness across equality");
-    let s1 = script.push(Step::ByRule { rule: "add_zero".into(), bindings: BTreeMap::new() });
-    let s2 = script.push(Step::ByDistinct { rule: "one_not_zero".into(), bindings: BTreeMap::new() });
+    let s1 = script.push(Step::by_rule("add_zero", BTreeMap::new()));
+    let s2 = script.push(Step::by_rule("one_not_zero", BTreeMap::new()));
     let s3 = script.push(Step::Chain(s1, s2));
     let s4 = script.push(Step::Flip(s2));
     let s5 = script.push(Step::Flip(s1));
@@ -431,23 +396,18 @@ fn chain_carries_distinctness_across_equalities_but_forbids_distinct_chains() {
         Some(&Fact::Distinct { left: zero, right: one_plus_zero, kind: "Amount".into() })
     );
 
-    // Distinct + Distinct is forbidden: 1 != 0 and 0 != 2 does not prove 1 != 2.
     let mut bad_chain = ProofScript::new("Invalid distinctness chain");
-    let d1 = bad_chain.push(Step::ByDistinct { rule: "one_not_zero".into(), bindings: BTreeMap::new() });
-    let d2 = bad_chain.push(Step::ByDistinct { rule: "zero_not_two".into(), bindings: BTreeMap::new() });
+    let d1 = bad_chain.push(Step::by_rule("one_not_zero", BTreeMap::new()));
+    let d2 = bad_chain.push(Step::by_rule("zero_not_two", BTreeMap::new()));
     bad_chain.push(Step::Chain(d1, d2));
     let err = verify_proof(&s, &bad_chain).unwrap_err();
-    assert_eq!(err.category, ErrorCategory::InvalidProofStep);
+    assert_eq!(err.category, ErrorCategory::InvalidProof);
     assert!(err.to_string().contains("Cannot chain two distinctness steps"));
 
-    // Replace still requires Equal steps (distinct inputs can map to equal outputs).
     let mut bad_replace = ProofScript::new("Invalid replace on distinctness");
-    let d1 = bad_replace.push(Step::ByDistinct { rule: "one_not_zero".into(), bindings: BTreeMap::new() });
+    let d1 = bad_replace.push(Step::by_rule("one_not_zero", BTreeMap::new()));
     bad_replace.push(Step::Replace { op: "double".into(), steps: vec![d1] });
-    assert_eq!(
-        verify_proof(&s, &bad_replace).unwrap_err().category,
-        ErrorCategory::InvalidProofStep
-    );
+    assert_eq!(verify_proof(&s, &bad_replace).unwrap_err().category, ErrorCategory::InvalidProof);
 }
 
 #[test]
@@ -467,13 +427,9 @@ fn non_contradiction_catches_zero_equals_one_and_surfaces_buried_contradiction()
         .add_rule("bad_collapse", BTreeMap::new(), one.clone(), zero.clone())
         .unwrap();
 
-    // Even if a harmless step is added after the contradiction, it remains flagged prominently.
     let mut script = ProofScript::new("Detect 0 = 1 contradiction");
-    let s1 = script.push(Step::ByRule { rule: "bad_collapse".into(), bindings: BTreeMap::new() });
-    let s2 = script.push(Step::ByDistinct {
-        rule: "absence_not_presence".into(),
-        bindings: BTreeMap::new(),
-    });
+    let s1 = script.push(Step::by_rule("bad_collapse", BTreeMap::new()));
+    let s2 = script.push(Step::by_rule("absence_not_presence", BTreeMap::new()));
     let s3 = script.push(Step::Contradiction { equal_step: s1, distinct_step: s2 });
     let _s4 = script.push(Step::Same(zero.clone()));
 
@@ -499,49 +455,59 @@ fn kinds_prevent_mixing_amounts_and_differences_and_self_distinctness() {
     s.add_op("+", vec!["Amount".into(), "Amount".into()], "Amount", Notation::Infix)
         .unwrap();
 
-    // Normal human names with spaces stay clean and unquoted.
     assert_eq!(s.format_expr(&Expression::symbol("5 px")), "5 px");
 
-    // Mixing Amount and Difference in Amount + Amount is rejected clearly.
     let mixed = Expression::binary("+", Expression::symbol("5 px"), Expression::symbol("-1 px"));
     let err = s.check_expr(&mixed, &BTreeMap::new()).unwrap_err();
     assert_eq!(err.category, ErrorCategory::KindMismatch);
     assert!(err.to_string().contains("expects kind \"Amount\""));
 
-    // Undeclared variable kind is caught directly inside Space::check_expr.
-    let ghost_err = s
-        .check_expr(&Expression::var("x"), &vars(&[("x", "Ghost")]))
-        .unwrap_err();
+    let ghost_err = s.check_expr(&Expression::var("x"), &vars(&[("x", "Ghost")])).unwrap_err();
     assert_eq!(ghost_err.category, ErrorCategory::NotDeclared);
     assert!(ghost_err.to_string().contains("Ghost"));
 
-    // Declaring a symbol distinct from itself is rejected immediately.
     let self_neq = s.add_distinct(
         "impossible",
         BTreeMap::new(),
         Expression::symbol("5 px"),
         Expression::symbol("5 px"),
     );
-    assert_eq!(self_neq.unwrap_err().category, ErrorCategory::Mismatch);
+    assert_eq!(self_neq.unwrap_err().category, ErrorCategory::InvalidInput);
 }
 
 #[test]
-fn hygiene_rejects_bad_proof_variables_and_quotes_unusual_names() {
+fn hygiene_rejects_bad_proof_variables_duplicate_rule_names_and_quotes_unusual_names() {
     let mut script = ProofScript::new("Variable hygiene");
-    assert_eq!(script.add_var("   ", "Amount").unwrap_err().category, ErrorCategory::InvalidName);
-    assert_eq!(script.add_var("A", "").unwrap_err().category, ErrorCategory::InvalidName);
+    assert_eq!(script.add_var("   ", "Amount").unwrap_err().category, ErrorCategory::InvalidInput);
+    assert_eq!(script.add_var("A", "").unwrap_err().category, ErrorCategory::InvalidInput);
     script.add_var("A", "Amount").unwrap();
     assert_eq!(
         script.add_var("A", "Amount").unwrap_err().category,
         ErrorCategory::AlreadyDeclared
     );
 
-    let mut s = Space::new("Quoting check");
+    let mut s = Space::new("Quoting & unified rule names");
     s.add_kind("Tag").unwrap();
     s.add_symbol("line1\nline2", "Tag").unwrap();
     s.add_symbol("padded ", "Tag").unwrap();
     assert_eq!(s.format_expr(&Expression::symbol("line1\nline2")), "\"line1\\nline2\"");
     assert_eq!(s.format_expr(&Expression::symbol("padded ")), "\"padded \"");
+
+    // Equality and distinctness share one rule namespace so duplicate names are rejected.
+    s.add_rule(
+        "same_name",
+        BTreeMap::new(),
+        Expression::symbol("padded "),
+        Expression::symbol("padded "),
+    )
+    .unwrap();
+    let dup = s.add_distinct(
+        "same_name",
+        BTreeMap::new(),
+        Expression::symbol("padded "),
+        Expression::symbol("line1\nline2"),
+    );
+    assert_eq!(dup.unwrap_err().category, ErrorCategory::AlreadyDeclared);
 }
 
 #[test]
@@ -564,8 +530,7 @@ fn conditional_rules_support_equality_and_distinctness_conditions() {
     let three_a = Expression::symbol("3a");
     let four_a = Expression::symbol("4a");
 
-    // IF A + C = B + C, THEN A = B.
-    s.add_conditional_rule(
+    s.add_if_then(
         "cancel_add",
         vars(&[("A", "Amount"), ("B", "Amount"), ("C", "Amount")]),
         vec![Claim::equal(
@@ -576,8 +541,7 @@ fn conditional_rules_support_equality_and_distinctness_conditions() {
     )
     .unwrap();
 
-    // IF C != 0 AND A * C = B * C, THEN A = B.
-    s.add_conditional_rule(
+    s.add_if_then(
         "cancel_mul",
         vars(&[("A", "Amount"), ("B", "Amount"), ("C", "Amount")]),
         vec![
@@ -591,7 +555,6 @@ fn conditional_rules_support_equality_and_distinctness_conditions() {
     )
     .unwrap();
 
-    // Given x + 3a = 4a + 3a, x * 3a = 4a * 3a, and 3a != 0:
     s.add_rule(
         "given_add",
         BTreeMap::new(),
@@ -610,22 +573,19 @@ fn conditional_rules_support_equality_and_distinctness_conditions() {
         .unwrap();
 
     let mut script = ProofScript::new("Cancel common terms cleanly");
-    let s1 = script.push(Step::ByRule { rule: "given_add".into(), bindings: BTreeMap::new() });
-    let s2 = script.push(Step::ByConditionalRule {
-        rule: "cancel_add".into(),
-        bindings: bind(&[("A", x.clone()), ("B", four_a.clone()), ("C", three_a.clone())]),
-        because_of: vec![s1],
-    });
-    let s3 = script.push(Step::ByDistinct {
-        rule: "three_a_not_zero".into(),
-        bindings: BTreeMap::new(),
-    });
-    let s4 = script.push(Step::ByRule { rule: "given_mul".into(), bindings: BTreeMap::new() });
-    let s5 = script.push(Step::ByConditionalRule {
-        rule: "cancel_mul".into(),
-        bindings: bind(&[("A", x.clone()), ("B", four_a.clone()), ("C", three_a.clone())]),
-        because_of: vec![s3, s4],
-    });
+    let s1 = script.push(Step::by_rule("given_add", BTreeMap::new()));
+    let s2 = script.push(Step::by_rule_because(
+        "cancel_add",
+        bind(&[("A", x.clone()), ("B", four_a.clone()), ("C", three_a.clone())]),
+        vec![s1],
+    ));
+    let s3 = script.push(Step::by_rule("three_a_not_zero", BTreeMap::new()));
+    let s4 = script.push(Step::by_rule("given_mul", BTreeMap::new()));
+    let s5 = script.push(Step::by_rule_because(
+        "cancel_mul",
+        bind(&[("A", x.clone()), ("B", four_a.clone()), ("C", three_a.clone())]),
+        vec![s3, s4],
+    ));
 
     let verified = verify_proof(&s, &script).unwrap();
     assert_eq!(
@@ -637,20 +597,21 @@ fn conditional_rules_support_equality_and_distinctness_conditions() {
         Some(&Fact::Equal { left: x.clone(), right: four_a.clone(), kind: "Amount".into() })
     );
     let rendered = verified.render();
-    assert!(rendered.contains("step 2: x = 4a  [by conditional rule \"cancel_add\" because of step 1]"));
-    assert!(rendered.contains("step 5: x = 4a  [by conditional rule \"cancel_mul\" because of step 3, step 4]"));
+    assert!(rendered.contains("step 2: x = 4a  [by rule \"cancel_add\" because of step 1]"));
+    assert!(rendered.contains("step 5: x = 4a  [by rule \"cancel_mul\" because of step 3, step 4]"));
 
-    // Passing a mismatched condition step fails with a clear message showing expected vs actual.
     let mut wrong = ProofScript::new("Wrong condition step");
     let w1 = wrong.push(Step::Same(x.clone()));
-    wrong.push(Step::ByConditionalRule {
-        rule: "cancel_add".into(),
-        bindings: bind(&[("A", x), ("B", four_a), ("C", three_a)]),
-        because_of: vec![w1],
-    });
+    wrong.push(Step::by_rule_because(
+        "cancel_add",
+        bind(&[("A", x), ("B", four_a), ("C", three_a)]),
+        vec![w1],
+    ));
     let err = verify_proof(&s, &wrong).unwrap_err();
-    assert_eq!(err.category, ErrorCategory::Mismatch);
-    assert!(err.to_string().contains("Condition 1 of rule \"cancel_add\" requires proving (x + 3a = 4a + 3a)"));
+    assert_eq!(err.category, ErrorCategory::InvalidProof);
+    assert!(err
+        .to_string()
+        .contains("Condition 1 of rule \"cancel_add\" requires proving (x + 3a = 4a + 3a)"));
 }
 
 #[test]

@@ -2,15 +2,12 @@
 //!
 //! At Layer 0, an [`Expression`] remembers its exact grouping and argument order.
 //! `(A then B) then C` and `A then (B then C)` are two distinct trees unless a
-//! [`crate::Space`] explicitly declares a grouping rule equating them.
+//! [`crate::Space`] explicitly declares a rule equating them.
 
 use core::fmt;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Result of directly comparing how two expressions are constructed.
-///
-/// Tree structure depends only on the shape, operation names, grouping, argument
-/// order, and leaves of the two expressions—never on algebraic rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TreeStructure {
     /// Both expressions have the exact same tree shape, operation names, and leaves.
@@ -72,27 +69,6 @@ impl Expression {
             TreeStructure::Same
         } else {
             TreeStructure::Different
-        }
-    }
-
-    /// Collect all placeholder variable names occurring anywhere in this expression.
-    pub fn variables(&self) -> BTreeSet<String> {
-        let mut out = BTreeSet::new();
-        self.collect_vars(&mut out);
-        out
-    }
-
-    fn collect_vars(&self, out: &mut BTreeSet<String>) {
-        match self {
-            Self::Symbol(_) => {}
-            Self::Variable(name) => {
-                out.insert(name.clone());
-            }
-            Self::Combine { args, .. } => {
-                for arg in args {
-                    arg.collect_vars(out);
-                }
-            }
         }
     }
 

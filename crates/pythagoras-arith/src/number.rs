@@ -1,13 +1,9 @@
 //! Width-free exact whole numbers (`Count` and `SignedCount`).
 //!
-//! Layer 1 arithmetic has no hidden 64-bit or 128-bit ceiling: both [`Count`]
-//! (non-negative whole numbers) and [`SignedCount`] (signed whole numbers) grow
-//! finitely to hold any exact whole-number result, with zero external crates
-//! and zero floating-point arithmetic.
-//!
-//! Under the hood, every operation is built directly from positional base-2^64
-//! chunks using plain schoolbook addition, subtraction, multiplication, binary
-//! long division (`div_rem`), and Euclid's algorithm (`gcd`).
+//! Built directly from positional base-2^64 chunks using plain schoolbook
+//! addition, subtraction, multiplication, binary long division (`div_rem`),
+//! and Euclid's algorithm (`gcd`). No fixed hardware bit ceiling, no floats,
+//! and no decimal fractions.
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -27,12 +23,9 @@ fn high_u64(x: u128) -> u64 {
 }
 
 /// An exact, width-free non-negative whole number (`0, 1, 2, ...`).
-///
-/// Stored canonically with trailing zero chunks stripped, so zero is always
-/// empty and structural equality matches numeric equality.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Count {
-    /// Little-endian base-2^64 chunks (`limbs[0]` is least significant).
+    /// Little-endian base-2^64 chunks, with trailing zero chunks always stripped.
     limbs: Vec<u64>,
 }
 
@@ -54,12 +47,11 @@ impl Count {
         Self { limbs }
     }
 
-    /// Parse a non-negative base-10 whole number string (digits `0..=9` only;
-    /// rejects signs, whitespace, and decimal fractions).
-    pub fn parse_base10(text: &str) -> ArithResult<Self> {
+    /// Parse a non-negative base-10 whole number (digits `0..=9` only; rejects decimal fractions).
+    pub fn parse(text: &str) -> ArithResult<Self> {
         if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
             return Err(ArithError::new(
-                ArithErrorCategory::ParseError,
+                ArithErrorCategory::InvalidInput,
                 format!("Expected a non-negative whole number, but got \"{text}\"."),
             ));
         }
@@ -82,27 +74,7 @@ impl Count {
         self.limbs.as_slice() == [1]
     }
 
-    /// Convert to `u64` if this count fits in `0..=u64::MAX`.
-    pub fn to_u64(&self) -> Option<u64> {
-        match self.limbs.as_slice() {
-            [] => Some(0),
-            [lo] => Some(*lo),
-            _ => None,
-        }
-    }
-
-    /// Convert to `u128` if this count fits in `0..=u128::MAX`.
-    pub fn to_u128(&self) -> Option<u128> {
-        match self.limbs.as_slice() {
-            [] => Some(0),
-            [lo] => Some(u128::from(*lo)),
-            [lo, hi] => Some(u128::from(*lo) | u128::from(*hi).wrapping_shl(64)),
-            _ => None,
-        }
-    }
-
-    /// Number of significant binary bits (`0` for `0`).
-    pub fn bit_len(&self) -> usize {
+    fn bit_len(&self) -> usize {
         let Some(&top) = self.limbs.last() else {
             return 0;
         };
@@ -128,7 +100,6 @@ impl Count {
         Self::from_limbs(out)
     }
 
-    /// Subtract `other` from `self`, requiring `self >= other`.
     fn sub_unchecked_ge(&self, other: &Self) -> Self {
         let mut out = Vec::with_capacity(self.limbs.len());
         let mut borrow: u128 = 0;
@@ -147,8 +118,7 @@ impl Count {
         Self::from_limbs(out)
     }
 
-    /// Exact non-negative subtraction: returns `Some(self - other)` when `self >= other`,
-    /// or `None` when `self < other`.
+    /// Returns `Some(self - other)` when `self >= other`, or `None` when `self < other`.
     pub fn checked_sub(&self, other: &Self) -> Option<Self> {
         if self >= other {
             Some(self.sub_unchecked_ge(other))
@@ -178,8 +148,10 @@ impl Count {
             for (j, &b_raw) in other.limbs.iter().enumerate() {
                 let k = i.saturating_add(j);
                 let existing = u128::from(out.get(k).copied().unwrap_or(0));
-                let prod = a.saturating_mul(u128::from(b_raw));
-                let total = prod.saturating_add(existing).saturating_add(carry);
+                let total = a
+                    .saturating_mul(u128::from(b_raw))
+                    .saturating_add(existing)
+                    .saturating_add(carry);
                 if let Some(slot) = out.get_mut(k) {
                     *slot = low_u64(total);
                 }
@@ -217,8 +189,8 @@ impl Count {
         acc
     }
 
-    /// Exact division with remainder `(quotient, remainder)` satisfying
-    /// `self = quotient * divisor + remainder` and `0 <= remainder < divisor`.
+    /// Exact division with remainder `(quotient, remainder)` via binary long division,
+    /// satisfying `self = quotient * divisor + remainder` and `0 <= remainder < divisor`.
     pub fn div_rem(&self, divisor: &Self) -> ArithResult<(Self, Self)> {
         if divisor.is_zero() {
             return Err(ArithError::new(
@@ -226,36 +198,9 @@ impl Count {
                 format!("Cannot divide {self} by zero."),
             ));
         }
-        if self.is_zero() {
-            return Ok((Self::zero(), Self::zero()));
-        }
-        match self.cmp(divisor) {
-            Ordering::Less => return Ok((Self::zero(), self.clone())),
-            Ordering::Equal => return Ok((Self::one(), Self::zero())),
-            Ordering::Greater => {}
-        }
-
-        // Fast path: single-chunk divisor.
-        if let [d_raw] = divisor.limbs.as_slice() {
-            let d = u128::from(*d_raw);
-            let mut q = vec![0u64; self.limbs.len()];
-            let mut rem: u128 = 0;
-            for i in (0..self.limbs.len()).rev() {
-                let cur = rem.wrapping_shl(64) | u128::from(self.limbs.get(i).copied().unwrap_or(0));
-                let qi = cur.checked_div(d).unwrap_or(0);
-                rem = cur.checked_rem(d).unwrap_or(0);
-                if let Some(slot) = q.get_mut(i) {
-                    *slot = low_u64(qi);
-                }
-            }
-            return Ok((Self::from_limbs(q), Self::from(low_u64(rem))));
-        }
-
-        // General path: exact binary long division (doubling, comparing, and subtracting).
         let mut q = vec![0u64; self.limbs.len()];
         let mut rem = Self::zero();
-        let nbits = self.bit_len();
-        for bit in (0..nbits).rev() {
+        for bit in (0..self.bit_len()).rev() {
             let word = bit.checked_div(64).unwrap_or(0);
             let shift = u32::try_from(bit.checked_rem(64).unwrap_or(0)).unwrap_or(0);
             let next_bit = self.limbs.get(word).copied().unwrap_or(0).wrapping_shr(shift) & 1;
@@ -299,15 +244,7 @@ impl Count {
 impl Ord for Count {
     fn cmp(&self, other: &Self) -> Ordering {
         match self.limbs.len().cmp(&other.limbs.len()) {
-            Ordering::Equal => {
-                for (a, b) in self.limbs.iter().rev().zip(other.limbs.iter().rev()) {
-                    match a.cmp(b) {
-                        Ordering::Equal => continue,
-                        ord => return ord,
-                    }
-                }
-                Ordering::Equal
-            }
+            Ordering::Equal => self.limbs.iter().rev().cmp(other.limbs.iter().rev()),
             ord => ord,
         }
     }
@@ -321,33 +258,19 @@ impl PartialOrd for Count {
 
 impl From<u64> for Count {
     fn from(n: u64) -> Self {
-        if n == 0 {
-            Self::zero()
-        } else {
-            Self { limbs: vec![n] }
-        }
+        if n == 0 { Self::zero() } else { Self { limbs: vec![n] } }
     }
 }
 
 impl From<u128> for Count {
     fn from(n: u128) -> Self {
-        if n == 0 {
-            return Self::zero();
-        }
-        let lo = low_u64(n);
-        let hi = high_u64(n);
-        if hi == 0 {
-            Self { limbs: vec![lo] }
-        } else {
-            Self { limbs: vec![lo, hi] }
-        }
+        Self::from_limbs(vec![low_u64(n), high_u64(n)])
     }
 }
 
 impl From<usize> for Count {
     fn from(n: usize) -> Self {
-        let wide = u128::try_from(n).unwrap_or(0);
-        Self::from(wide)
+        Self::from(u128::try_from(n).unwrap_or(0))
     }
 }
 
@@ -356,26 +279,19 @@ impl fmt::Display for Count {
         if self.is_zero() {
             return write!(f, "0");
         }
-        if let Some(u) = self.to_u128() {
-            return write!(f, "{u}");
-        }
-        // Print in base-10^18 chunks (whole numbers only, never decimal fractions).
-        const CHUNK: u64 = 1_000_000_000_000_000_000;
-        let divisor = Self::from(CHUNK);
+        let ten = Self::from(10u64);
         let mut cur = self.clone();
-        let mut parts: Vec<u64> = Vec::new();
+        let mut digits: Vec<u8> = Vec::new();
         while !cur.is_zero() {
-            let Ok((q, r)) = cur.div_rem(&divisor) else {
+            let Ok((q, r)) = cur.div_rem(&ten) else {
                 break;
             };
-            parts.push(r.to_u64().unwrap_or(0));
+            let d = u8::try_from(r.limbs.first().copied().unwrap_or(0)).unwrap_or(0);
+            digits.push(b'0'.saturating_add(d));
             cur = q;
         }
-        if let Some((&top, rest)) = parts.split_last() {
-            write!(f, "{top}")?;
-            for &chunk in rest.iter().rev() {
-                write!(f, "{chunk:018}")?;
-            }
+        for &ch in digits.iter().rev() {
+            write!(f, "{}", char::from(ch))?;
         }
         Ok(())
     }
@@ -403,11 +319,7 @@ impl SignedCount {
 
     /// Construct from a sign flag and magnitude (canonicalizes zero automatically).
     pub fn from_parts(negative: bool, magnitude: Count) -> Self {
-        if magnitude.is_zero() {
-            Self::zero()
-        } else {
-            Self { negative, magnitude }
-        }
+        if magnitude.is_zero() { Self::zero() } else { Self { negative, magnitude } }
     }
 
     /// Promote a non-negative [`Count`] into a [`SignedCount`].
@@ -415,9 +327,8 @@ impl SignedCount {
         Self::from_parts(false, count)
     }
 
-    /// Parse a signed base-10 whole number string (optional leading `+` or `-`,
-    /// followed by digits `0..=9`; rejects decimal fractions).
-    pub fn parse_base10(text: &str) -> ArithResult<Self> {
+    /// Parse a signed base-10 whole number (optional `+` or `-`, digits `0..=9` only).
+    pub fn parse(text: &str) -> ArithResult<Self> {
         let (neg, digits) = if let Some(rest) = text.strip_prefix('-') {
             (true, rest)
         } else if let Some(rest) = text.strip_prefix('+') {
@@ -425,9 +336,9 @@ impl SignedCount {
         } else {
             (false, text)
         };
-        let mag = Count::parse_base10(digits).map_err(|_| {
+        let mag = Count::parse(digits).map_err(|_| {
             ArithError::new(
-                ArithErrorCategory::ParseError,
+                ArithErrorCategory::InvalidInput,
                 format!("Expected a signed whole number, but got \"{text}\"."),
             )
         })?;
@@ -454,38 +365,9 @@ impl SignedCount {
         &self.magnitude
     }
 
-    /// Owned non-negative magnitude `|self|`.
-    pub fn abs(&self) -> Count {
-        self.magnitude.clone()
-    }
-
     /// Convert to [`Count`] if this value is non-negative (`>= 0`).
     pub fn to_count(&self) -> Option<Count> {
-        if self.negative {
-            None
-        } else {
-            Some(self.magnitude.clone())
-        }
-    }
-
-    /// Convert to `i128` if this value fits in `i128::MIN..=i128::MAX`.
-    pub fn to_i128(&self) -> Option<i128> {
-        let mag = self.magnitude.to_u128()?;
-        let max_pos = i128::MAX.unsigned_abs();
-        if !self.negative {
-            if mag <= max_pos {
-                Some(i128::from_le_bytes(mag.to_le_bytes()))
-            } else {
-                None
-            }
-        } else {
-            let min_mag = i128::MIN.unsigned_abs();
-            match mag.cmp(&min_mag) {
-                Ordering::Less => Some(i128::from_le_bytes(mag.to_le_bytes()).wrapping_neg()),
-                Ordering::Equal => Some(i128::MIN),
-                Ordering::Greater => None,
-            }
-        }
+        if self.negative { None } else { Some(self.magnitude.clone()) }
     }
 
     /// Exact negation `-self`.
@@ -495,12 +377,6 @@ impl SignedCount {
 
     /// Exact addition `self + other`.
     pub fn add(&self, other: &Self) -> Self {
-        if self.is_zero() {
-            return other.clone();
-        }
-        if other.is_zero() {
-            return self.clone();
-        }
         if self.negative == other.negative {
             Self::from_parts(self.negative, self.magnitude.add(&other.magnitude))
         } else {
@@ -523,31 +399,23 @@ impl SignedCount {
 
     /// Exact multiplication `self * other`.
     pub fn mul(&self, other: &Self) -> Self {
-        let prod = self.magnitude.mul(&other.magnitude);
-        Self::from_parts(self.negative != other.negative, prod)
+        Self::from_parts(self.negative != other.negative, self.magnitude.mul(&other.magnitude))
     }
 
     /// Exact Euclidean division by a positive [`Count`] `divisor`:
-    /// returns `(steps, remainder)` such that `self = steps * divisor + remainder`
+    /// returns `(steps, remainder)` with `self = steps * divisor + remainder`
     /// and `0 <= remainder < divisor`.
-    ///
-    /// Example: `-47` divided by `10` returns `(-5, 3)`, since `(-5) * 10 + 3 = -47`.
     pub fn div_rem_euclid(&self, divisor: &Count) -> ArithResult<(Self, Count)> {
-        if divisor.is_zero() {
-            return Err(ArithError::new(
-                ArithErrorCategory::DivisionByZero,
-                format!("Cannot divide {self} by zero."),
-            ));
-        }
         let (q_mag, r_mag) = self.magnitude.div_rem(divisor)?;
         if !self.negative {
             Ok((Self::from_parts(false, q_mag), r_mag))
         } else if r_mag.is_zero() {
             Ok((Self::from_parts(true, q_mag), Count::zero()))
         } else {
-            let q = Self::from_parts(true, q_mag.add(&Count::one()));
-            let r = divisor.sub_unchecked_ge(&r_mag);
-            Ok((q, r))
+            Ok((
+                Self::from_parts(true, q_mag.add(&Count::one())),
+                divisor.sub_unchecked_ge(&r_mag),
+            ))
         }
     }
 }
