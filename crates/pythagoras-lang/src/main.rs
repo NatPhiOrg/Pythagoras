@@ -8,11 +8,11 @@ use std::process::ExitCode;
 use pythagoras_lang::{compact_source, expand_source, run_source, Session};
 
 fn print_usage() {
-    println!("ptg — Project Pythagoras (Layers 0–2)");
+    println!("ptg — The Pythagoras Project (Layers 0–2)");
     println!();
     println!("Usage:");
-    println!("  ptg                     Start the interactive Pythagoras playground (REPL)");
-    println!("  ptg repl                Start the interactive Pythagoras playground (REPL)");
+    println!("  ptg                     Start an interactive Pythagoras session (REPL)");
+    println!("  ptg repl                Start an interactive Pythagoras session (REPL)");
     println!("  ptg run <file.ptg>      Run calculations, check assertions, and print proofs");
     println!("  ptg check <file.ptg>    Verify syntax, assertions, and proofs");
     println!(
@@ -106,7 +106,7 @@ fn run_repl() -> ExitCode {
         }
     };
 
-    println!("Pythagoras (ptg) — interactive discrete math & proof playground");
+    println!("The Pythagoras Project (ptg) — interactive discrete math & proof session");
     println!(
         "Type any expression, `let`, `define`, `grains`, `space`, `prove`, `help`, or `quit`."
     );
@@ -146,7 +146,7 @@ fn run_repl() -> ExitCode {
                 println!("  define f(x) = x * x              # pure function");
                 println!("  f(4 + eps)                       # formal derivative: 16 + 8*eps");
                 println!("  [1px, 2px] + [3px, 4px]          # finite 0-based lists");
-                println!("  quit                             # exit playground");
+                println!("  quit                             # exit session");
                 continue;
             }
         }

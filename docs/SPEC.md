@@ -139,7 +139,7 @@ Layer 2 puts one clean, human-readable syntax over both Layer 0 (`pythagoras-cor
   - Steps support both **expanded** (`<n>. <claim>  by <reason>`, with natural prepositions like `by flip on line 1`, `by chain on (assumption, line 2)`, `by conflict on lines 4, 5`, `because of line 3`) and **compact** (`<n>. by <reason>`) forms.
   - Contradiction subproofs separate the starting condition (`assuming <left> = <right>`) cleanly before `{ ... }`, so derived steps inside `{ ... }` begin at `1.` and refer to the starting condition as `assumption`.
 - **CLI (`ptg`):**
-  - `ptg` / `ptg repl` — starts the interactive discrete math & proof playground.
+  - `ptg` / `ptg repl` — starts an interactive discrete math & proof session for The Pythagoras Project.
   - `ptg run <file.ptg>` — runs calculations, checks assertions, and prints verified proofs.
   - `ptg check <file.ptg>` — verifies syntax, assertions, and proofs cleanly.
   - `ptg expand <file.ptg>` — verifies and expands both regular arithmetic (inline evaluated values, unit conversions, simplify factors, and `repeat` step traces) and proofs (aligned two-column claims, `Conclusion:` lines, and an automatic `# Terms & Rules Used` glossary).

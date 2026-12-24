@@ -180,7 +180,7 @@ pub(crate) fn eval_program_with_notes(program: &Program) -> LangResult<(RunRepor
     ))
 }
 
-/// Persistent interactive session for the `ptg` REPL playground.
+/// Persistent interactive session for `ptg` (The Pythagoras Project).
 pub struct Session {
     env: Env,
 }
