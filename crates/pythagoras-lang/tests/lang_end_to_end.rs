@@ -530,7 +530,7 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
                     let dx = (x2 as i64 - x1 as i64).unsigned_abs();
                     let qx = dx * dx;
                     grid_src.push_str(&format!(
-                        "check spread([{x1}px, {y1}px], [{x2}px, {y1}px]) == 0 / {qx}\n"
+                        "check spread([{x1}px, {y1}px], [{x2}px, {y1}px]) == 0px^2 / {qx}px^2\n"
                     ));
                     horiz_checks += 1;
                 }

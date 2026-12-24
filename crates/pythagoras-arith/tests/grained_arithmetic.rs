@@ -318,27 +318,61 @@ fn exact_measurement_obeys_euclidean_division_and_resolution_invariance() {
 
 #[test]
 fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
-    let twenty_fortieths = Ratio::between(
+    // Grained ratios NEVER cancel matching units: mm/mm stays mm/mm, distinct from bare and tick/tick.
+    let twenty_fortieths_mm = Ratio::between(
         Amount::grain(20u64, "mm").unwrap(),
         Amount::grain(40u64, "mm").unwrap(),
     )
     .unwrap();
+    let one_half_mm = Ratio::between(
+        Amount::grain(1u64, "mm").unwrap(),
+        Amount::grain(2u64, "mm").unwrap(),
+    )
+    .unwrap();
+    let twenty_fortieths_tick = Ratio::between(
+        Amount::grain(20u64, "tick").unwrap(),
+        Amount::grain(40u64, "tick").unwrap(),
+    )
+    .unwrap();
     let one_half = Ratio::new(1i64, 2u64).unwrap();
 
-    assert_eq!(twenty_fortieths.to_string(), "20/40");
-    assert_ne!(twenty_fortieths, one_half);
-    assert!(twenty_fortieths.same_proportion(&one_half).unwrap());
+    assert_eq!(twenty_fortieths_mm.to_string(), "20/40 mm/mm");
+    assert_ne!(twenty_fortieths_mm, one_half_mm);
+    assert_ne!(twenty_fortieths_mm, twenty_fortieths_tick);
+    assert_ne!(twenty_fortieths_mm, one_half);
+    assert!(twenty_fortieths_mm.same_proportion(&one_half_mm).unwrap());
+    assert_eq!(
+        twenty_fortieths_mm
+            .same_proportion(&twenty_fortieths_tick)
+            .unwrap_err()
+            .category,
+        ArithErrorCategory::GrainMismatch
+    );
+    assert_eq!(
+        twenty_fortieths_mm
+            .same_proportion(&one_half)
+            .unwrap_err()
+            .category,
+        ArithErrorCategory::GrainMismatch
+    );
 
-    let (reduced, dropped) = twenty_fortieths.simplify();
-    assert_eq!(reduced, one_half);
+    let (reduced, dropped) = twenty_fortieths_mm.simplify();
+    assert_eq!(reduced, one_half_mm);
+    assert_eq!(reduced.to_string(), "1/2 mm/mm");
     assert_eq!(dropped, Count::from(20u64));
+
+    // Bare ratios work directly when you don't want units.
+    let bare_20_40 = Ratio::new(20i64, 40u64).unwrap();
+    assert_eq!(bare_20_40.to_string(), "20/40");
+    assert!(bare_20_40.same_proportion(&one_half).unwrap());
+    assert_eq!(bare_20_40.simplify().0, one_half);
 
     // Matching denominators stay uninflated: 1/10 + 2/10 = 3/10.
     let a = Ratio::new(1i64, 10u64).unwrap();
     let b = Ratio::new(2i64, 10u64).unwrap();
     assert_eq!(a.add(&b).unwrap().to_string(), "3/10");
 
-    // Compound rates use ordinary Unit pairs (no RateUnit type needed).
+    // Compound rates use ordinary Unit pairs and preserve every unit without cancellation.
     let px = Unit::of("px").unwrap();
     let tick = Unit::of("tick").unwrap();
     let speed = Ratio::between(
@@ -350,15 +384,15 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
 
     let duration = Ratio::rate(10i64, 1u64, tick.clone(), Unit::bare()).unwrap();
     let distance = speed.mul(&duration).unwrap();
-    assert_eq!(distance.to_string(), "470/10 px");
+    assert_eq!(distance.to_string(), "470/10 px·tick/tick");
     let (clean_dist, factor) = distance.simplify();
-    assert_eq!(clean_dist.to_string(), "47/1 px");
+    assert_eq!(clean_dist.to_string(), "47 px·tick/tick");
     assert_eq!(factor, Count::from(10u64));
 
     let accel = speed.divide(&duration).unwrap();
     assert_eq!(accel.to_string(), "47/100 px/tick^2");
 
-    // Typed zeros carry their exact units directly through Ratio::between.
+    // Typed zeros carry their exact units directly through Ratio::between (never cancelled).
     let zero_px_speed = Ratio::between(
         Amount::grain(0u64, "px").unwrap(),
         Amount::grain(10u64, "tick").unwrap(),
@@ -374,7 +408,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
         Amount::of(9u64, px.pow(2).unwrap()),
     )
     .unwrap();
-    assert_eq!(horiz_spread.to_string(), "0/9");
+    assert_eq!(horiz_spread.to_string(), "0/9 px^2/px^2");
     let multi_zero = Amount::grain(0u64, "px")
         .unwrap()
         .add(&Amount::grain(0u64, "tick").unwrap());

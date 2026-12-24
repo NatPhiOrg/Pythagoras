@@ -107,26 +107,6 @@ impl Unit {
         }
         Ok(Self { factors })
     }
-
-    /// Cancel common grain factors between a numerator unit `self` and denominator unit `other`.
-    ///
-    /// Example: `(px·tick).cancel_with(tick)` returns `(px, 1)`; `mm.cancel_with(mm)` returns `(1, 1)`.
-    pub fn cancel_with(&self, other: &Self) -> (Self, Self) {
-        let mut top = self.factors.clone();
-        let mut bottom = other.factors.clone();
-        for (name, &b_exp) in &other.factors {
-            if let Some(t_exp) = top.get_mut(name) {
-                let shared = (*t_exp).min(b_exp);
-                *t_exp = t_exp.saturating_sub(shared);
-                if let Some(b_slot) = bottom.get_mut(name) {
-                    *b_slot = b_slot.saturating_sub(shared);
-                }
-            }
-        }
-        top.retain(|_, e| *e > 0);
-        bottom.retain(|_, e| *e > 0);
-        (Self { factors: top }, Self { factors: bottom })
-    }
 }
 
 impl fmt::Display for Unit {

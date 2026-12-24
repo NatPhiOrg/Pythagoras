@@ -133,8 +133,9 @@ impl Ratio {
     }
 
     /// Construct an unreduced ratio `numerator / denominator` (`denominator != 0`) with
-    /// `top_unit / bottom_unit`. Matching unit factors cancel (`mm / mm` becomes dimensionless),
-    /// while numeric factors and signs stay strictly unreduced.
+    /// `top_unit / bottom_unit`. Units are never cancelled (`mm / mm` stays `mm/mm`;
+    /// `px·tick / tick` stays `px·tick/tick`), and neither numeric factors nor signs are
+    /// silently altered.
     pub fn rate(
         numerator: impl Into<SignedCount>,
         denominator: impl Into<SignedCount>,
@@ -149,7 +150,6 @@ impl Ratio {
                 format!("Ratio denominator cannot be zero ({numerator}/0)."),
             ));
         }
-        let (top_unit, bottom_unit) = top_unit.cancel_with(&bottom_unit);
         Ok(Self {
             numerator,
             denominator,

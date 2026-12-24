@@ -3,7 +3,9 @@
 # Geometry with ZERO square roots, ZERO pi, ZERO sin/cos, and ZERO floats.
 # Works for ANY grain (px, mm, cm, ...) using signed Difference pairing:
 #   - Quadrance (Q = dx^2 + dy^2, unit grain^2) replaces length
-#   - Spread    (s = dy^2 / (dx^2 + dy^2), exact dimensionless Ratio) replaces angle
+#   - Spread    (s = dy^2 / (dx^2 + dy^2), exact area-ratio grain^2/grain^2) replaces angle
+#     Notice that units are NEVER cancelled out: a spread in pixels stays in px^2/px^2,
+#     never collapsing into a bare count or colliding with a time ratio like tick/tick.
 
 grains
 {
@@ -18,8 +20,8 @@ define quadrance(p1, p2)
   (dx pair dx) + (dy pair dy)
 }
 
-# Spread between the horizontal axis and the line from p1 to p2 (dimensionless Ratio,
-# including horizontal lines where dy = 0px -> 0px^2 / qx = 0/qx dimensionless).
+# Spread between the horizontal axis and the line from p1 to p2 (exact px^2/px^2 ratio,
+# including horizontal lines where dy = 0px -> 0px^2 / 9px^2 = 0/9 px^2/px^2).
 define spread_from_x(p1, p2)
 {
   let dx = p2[0] - p1[0]
@@ -30,8 +32,8 @@ define spread_from_x(p1, p2)
 }
 
 # 1. The unit square [0px, 0px] -> [1px, 1px]:
-#    Side quadrance = +1px^2, diagonal quadrance = +2px^2, corner spread = 1/2.
-#    Horizontal spread from origin to [3px, 0px] = 0/9 (dimensionless!).
+#    Side quadrance = +1px^2, diagonal quadrance = +2px^2, corner spread = 1/2 px^2/px^2.
+#    Horizontal spread from origin to [3px, 0px] = 0/9 px^2/px^2.
 let origin = [0px, 0px]
 let corner = [1px, 1px]
 let side_q = quadrance(origin, [1px, 0px])
@@ -60,8 +62,8 @@ show s_ac
 
 check side_q == +1px^2
 check diag_q == +2px^2
-check corner_spread == 1 / 2
-check horiz_spread == 0 / 9
+check corner_spread == 1px^2 / 2px^2
+check horiz_spread == 0px^2 / 9px^2
 check q1 + q2 == q3
 check q3 == +25px^2
-check s_ac == 16 / 25
+check s_ac == 16px^2 / 25px^2
