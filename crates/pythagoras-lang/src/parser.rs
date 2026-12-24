@@ -115,8 +115,9 @@ fn is_reserved_word(word: &str) -> bool {
             | "with"
             | "map"
             | "zip"
-            | "pair"
             | "simplify"
+            | "cancel"
+            | "in"
             | "direction"
             | "of"
     )
@@ -605,6 +606,16 @@ impl Parser {
                 target: Box::new(target),
             });
         }
+        if self.consume_word("cancel") {
+            let factor = self.parse_arith_add()?;
+            self.expect_word("in")?;
+            let ratio = self.parse_arith_expr()?;
+            return Ok(ArithExpr::Cancel {
+                line,
+                factor: Box::new(factor),
+                ratio: Box::new(ratio),
+            });
+        }
         if self.consume_word("repeat") {
             let times = self.parse_arith_expr()?;
             self.expect_word("times")?;
@@ -742,15 +753,6 @@ impl Parser {
                 self.advance();
                 let right = self.parse_arith_unary()?;
                 expr = ArithExpr::Div {
-                    line,
-                    left: Box::new(expr),
-                    right: Box::new(right),
-                };
-            } else if self.consume_word("pair") {
-                chain = chain.saturating_add(1);
-                self.check_expr_depth(line, chain)?;
-                let right = self.parse_arith_unary()?;
-                expr = ArithExpr::Pair {
                     line,
                     left: Box::new(expr),
                     right: Box::new(right),

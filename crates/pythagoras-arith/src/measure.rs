@@ -341,8 +341,56 @@ impl Ratio {
         Self::rate(num, den, top, bottom)
     }
 
+    /// Explicit, opt-in cancellation of a specific positive single-grain (or bare)
+    /// [`Amount`] from both numerator and denominator (`cancel 10 in (20/40)` → `2/4`,
+    /// `cancel 1tick in (470/10 px·tick/tick)` → `470/10 px`,
+    /// `cancel 10tick in (470/10 px·tick/tick)` → `47/1 px`,
+    /// `cancel 1mm in (20/40 mm/mm)` → bare `20/40`).
+    ///
+    /// Fails cleanly if the numeric factor does not evenly divide both numerator and
+    /// denominator, or if the unit does not appear in both top and bottom units with
+    /// at least the requested exponent. Preserves numerator and denominator signs.
+    pub fn cancel(&self, factor: &Amount) -> ArithResult<Self> {
+        let (unit, count) = require_positive_single_grain(factor, "Cancelled factor")?;
+        let (num_q, num_r) = self.numerator.magnitude().div_rem_nonzero(count);
+        let (den_q, den_r) = self.denominator.magnitude().div_rem_nonzero(count);
+        if !num_r.is_zero() || !den_r.is_zero() {
+            return Err(ArithError::new(
+                ArithErrorCategory::InvalidInput,
+                format!(
+                    "Cannot cancel ({factor}) in ({self}): numeric factor {count} does not evenly divide both {} and {}.",
+                    self.numerator, self.denominator,
+                ),
+            ));
+        }
+        let Some(new_top) = self.top_unit.strip_factors(unit) else {
+            return Err(ArithError::new(
+                ArithErrorCategory::GrainMismatch,
+                format!(
+                    "Cannot cancel ({factor}) in ({self}): unit \"{unit}\" must appear in both numerator ({}) and denominator ({}).",
+                    self.top_unit, self.bottom_unit,
+                ),
+            ));
+        };
+        let Some(new_bottom) = self.bottom_unit.strip_factors(unit) else {
+            return Err(ArithError::new(
+                ArithErrorCategory::GrainMismatch,
+                format!(
+                    "Cannot cancel ({factor}) in ({self}): unit \"{unit}\" must appear in both numerator ({}) and denominator ({}).",
+                    self.top_unit, self.bottom_unit,
+                ),
+            ));
+        };
+        Ok(Self {
+            numerator: SignedCount::from_parts(self.numerator.is_negative(), num_q),
+            denominator: SignedCount::from_parts(self.denominator.is_negative(), den_q),
+            top_unit: new_top,
+            bottom_unit: new_bottom,
+        })
+    }
+
     /// Explicit, opt-in simplification to lowest terms with a positive denominator,
-    /// returning `(simplified_ratio, dropped_scale_factor)`.
+    /// returning `(simplified_ratio, dropped_scale_factor)`. Never cancels units.
     pub fn simplify(&self) -> (Self, Count) {
         let g = Count::gcd(self.numerator.magnitude(), self.denominator.magnitude());
         let (num_mag, den_mag) = if g.is_zero() || g.is_one() {

@@ -1,7 +1,7 @@
 # Rational Geometry in Pythagoras (.ptg)
 #
 # Geometry with ZERO square roots, ZERO pi, ZERO sin/cos, and ZERO floats.
-# Works for ANY grain (px, mm, cm, ...) using signed Difference pairing:
+# Works for ANY grain (px, mm, cm, ...) using exact grained multiplication:
 #   - Quadrance (Q = dx^2 + dy^2, unit grain^2) replaces length
 #   - Spread    (s = dy^2 / (dx^2 + dy^2), exact area-ratio grain^2/grain^2) replaces angle
 #     Notice that units are NEVER cancelled out: a spread in pixels stays in px^2/px^2,
@@ -17,7 +17,7 @@ define quadrance(p1, p2)
 {
   let dx = p2[0] - p1[0]
   let dy = p2[1] - p1[1]
-  (dx pair dx) + (dy pair dy)
+  dx * dx + dy * dy
 }
 
 # Spread between the horizontal axis and the line from p1 to p2 (exact px^2/px^2 ratio,
@@ -26,8 +26,8 @@ define spread_from_x(p1, p2)
 {
   let dx = p2[0] - p1[0]
   let dy = p2[1] - p1[1]
-  let qx = dx pair dx
-  let qy = dy pair dy
+  let qx = dx * dx
+  let qy = dy * dy
   qy / (qx + qy)
 }
 

@@ -389,6 +389,58 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     assert_eq!(clean_dist.to_string(), "47 px·tick/tick");
     assert_eq!(factor, Count::from(10u64));
 
+    // Explicit `cancel`: partial numeric, unit-only, combined, and opt-in bare extraction.
+    assert_eq!(
+        distance
+            .cancel(&Amount::grain(1u64, "tick").unwrap())
+            .unwrap()
+            .to_string(),
+        "470/10 px"
+    );
+    assert_eq!(
+        distance.cancel(&Amount::bare(10u64)).unwrap().to_string(),
+        "47 px·tick/tick"
+    );
+    assert_eq!(
+        distance
+            .cancel(&Amount::grain(10u64, "tick").unwrap())
+            .unwrap()
+            .to_string(),
+        "47/1 px"
+    );
+    assert_eq!(
+        twenty_fortieths_mm
+            .cancel(&Amount::bare(10u64))
+            .unwrap()
+            .to_string(),
+        "2/4 mm/mm"
+    );
+    assert_eq!(
+        twenty_fortieths_mm
+            .cancel(&Amount::grain(1u64, "mm").unwrap())
+            .unwrap()
+            .to_string(),
+        "20/40"
+    );
+    assert_eq!(
+        twenty_fortieths_mm
+            .cancel(&Amount::grain(20u64, "mm").unwrap())
+            .unwrap()
+            .to_string(),
+        "1/2"
+    );
+    assert_eq!(
+        bare_20_40.cancel(&Amount::bare(3u64)).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+    assert_eq!(
+        speed
+            .cancel(&Amount::grain(1u64, "tick").unwrap())
+            .unwrap_err()
+            .category,
+        ArithErrorCategory::GrainMismatch
+    );
+
     let accel = speed.divide(&duration).unwrap();
     assert_eq!(accel.to_string(), "47/100 px/tick^2");
 

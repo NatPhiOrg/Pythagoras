@@ -107,6 +107,21 @@ impl Unit {
         }
         Ok(Self { factors })
     }
+
+    /// Divide out every grain factor of `factor` from `self`, returning `Some(remaining)`
+    /// if every grain in `factor` appears in `self` with at least the requested exponent.
+    pub(crate) fn strip_factors(&self, factor: &Self) -> Option<Self> {
+        let mut out = self.factors.clone();
+        for (name, &req_exp) in &factor.factors {
+            let existing = out.get_mut(name)?;
+            if *existing < req_exp {
+                return None;
+            }
+            *existing = existing.saturating_sub(req_exp);
+        }
+        out.retain(|_, e| *e > 0);
+        Some(Self { factors: out })
+    }
 }
 
 impl fmt::Display for Unit {

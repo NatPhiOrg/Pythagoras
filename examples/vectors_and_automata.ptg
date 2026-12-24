@@ -14,7 +14,7 @@ let v = [4px, 5px, 6px]
 let added = u + v
 let shifted = map u with x -> x + 10px
 
-define dot(a, b) = sum of (zip a, b with (x, y) -> x pair y)
+define dot(a, b) = sum of (zip a, b with (x, y) -> x * y)
 
 # Matrix-vector multiply built in one line on top of dot
 let matrix = [

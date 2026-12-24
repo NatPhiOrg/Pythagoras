@@ -173,17 +173,8 @@ pub enum ArithExpr {
         /// Right operand.
         right: Box<ArithExpr>,
     },
-    /// Scaling (`3 * 4px`) or ratio multiplication (`r1 * r2`).
+    /// Multiplication (`3 * 4px`, `3px * 4px`, `r1 * r2`).
     Mul {
-        /// 1-based source line.
-        line: usize,
-        /// Left operand.
-        left: Box<ArithExpr>,
-        /// Right operand.
-        right: Box<ArithExpr>,
-    },
-    /// Pairing (`3px pair 4px`).
-    Pair {
         /// 1-based source line.
         line: usize,
         /// Left operand.
@@ -209,12 +200,22 @@ pub enum ArithExpr {
         /// Measuring step.
         step: Box<ArithExpr>,
     },
-    /// Opt-in simplification of a ratio (`simplify r`).
+    /// Opt-in full numeric simplification of a ratio (`simplify r`).
     Simplify {
         /// 1-based source line.
         line: usize,
         /// Ratio expression.
         inner: Box<ArithExpr>,
+    },
+    /// Explicit cancellation of a specific numeric and/or unit factor from a ratio
+    /// (`cancel 10 in r`, `cancel 1tick in r`, `cancel 10tick in r`).
+    Cancel {
+        /// 1-based source line.
+        line: usize,
+        /// Positive single-grain (or bare) amount to cancel from top and bottom.
+        factor: Box<ArithExpr>,
+        /// Target ratio expression.
+        ratio: Box<ArithExpr>,
     },
     /// Three-way direction of a difference or ratio (`direction diff`).
     Direction {
@@ -311,7 +312,7 @@ pub enum ArithExpr {
         /// Transform expression.
         body: Box<ArithExpr>,
     },
-    /// Pairwise list combiner (`zip u, v with (x, y) -> x pair y`).
+    /// Pairwise list combiner (`zip u, v with (x, y) -> x * y`).
     Zip {
         /// 1-based source line.
         line: usize,

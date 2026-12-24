@@ -509,18 +509,18 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
         let z = 0px
         check z == 0px
         check z / 1tick == 0px / 1tick
+        check 0px * 1tick == 0px·tick
         check 0px + 0tick == 0px + 0tick
         check 0px + (0px + 0tick) == (0px + 0px) + 0tick
         check (+0px) + (5tick - 5tick) == (0px + 5tick) - 5tick
     "#;
-    assert_eq!(run_source(zero_src).unwrap().checks_passed, 5);
+    assert_eq!(run_source(zero_src).unwrap().checks_passed, 6);
     assert!(run_source("let bad = [4, 5][0px]\n").is_err());
-    assert!(run_source("let bad = 0px * 1tick\n").is_err());
     assert!(run_source("let bad = measure 0tick by 5px\n").is_err());
     assert!(run_source("check 0px < 0tick\n").is_err());
 
     let mut grid_src = String::from(
-        "grains { base px }\ndefine spread(p1, p2) {\n  let dx = p2[0] - p1[0]\n  let dy = p2[1] - p1[1]\n  let qx = dx pair dx\n  let qy = dy pair dy\n  qy / (qx + qy)\n}\n",
+        "grains { base px }\ndefine spread(p1, p2) {\n  let dx = p2[0] - p1[0]\n  let dy = p2[1] - p1[1]\n  let qx = dx * dx\n  let qy = dy * dy\n  qy / (qx + qy)\n}\n",
     );
     let mut horiz_checks = 0usize;
     for x1 in 0..4 {
@@ -631,6 +631,47 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
     assert!(fresh_repl.eval_input("missing_var").is_err());
     assert!(fresh_repl.eval_input("grains { base px }").is_ok());
     assert_eq!(fresh_repl.eval_input("3px + 4px").unwrap(), vec!["= 7px"]);
+
+    // 13. Explicit `cancel <amount> in <ratio>`: unit-only, partial numeric, combined,
+    //     bare extraction, zero numerator, resolution invariance, and expand annotations.
+    let cancel_src = r#"
+        grains
+        {
+          base px
+          base tick
+          1mm = 1000px
+        }
+        let raw = (47px / 10tick) * 10tick
+        let dist_units = cancel 1tick in raw
+        let dist_num = cancel 10 in raw
+        let dist_both = cancel 10tick in raw
+        let total_dist = dist_both + 5px
+
+        let partial = cancel 10 in (20 / 40)
+        let mm_ratio = 20mm / 40mm
+        let bare_from_mm = cancel 1mm in mm_ratio
+        let bare_half = cancel 20mm in mm_ratio
+        let bare_zero = cancel 1px^2 in (0px^2 / 9px^2)
+
+        check dist_units == 470px / 10
+        check dist_num == 47px·tick / 1tick
+        check dist_both == 47px / 1
+        check total_dist == 52px / 1
+        check partial == 2 / 4
+        check bare_from_mm == 20 / 40
+        check bare_half == 1 / 2
+        check bare_zero == 0 / 9
+    "#;
+    assert_eq!(run_source(cancel_src).unwrap().checks_passed, 8);
+    let cancel_expanded = expand_source(cancel_src).unwrap();
+    assert!(cancel_expanded.contains("(cancelled: 10tick)"));
+    assert_eq!(run_source(&cancel_expanded).unwrap().checks_passed, 8);
+    let cancel_compacted = compact_source(&cancel_expanded).unwrap();
+    assert_eq!(run_source(&cancel_compacted).unwrap().checks_passed, 8);
+
+    // Invalid cancellations fail clearly (non-dividing factor, unit missing from numerator).
+    assert!(run_source("let bad = cancel 3 in (20 / 40)\n").is_err());
+    assert!(run_source("let bad = cancel 1tick in (47px / 10tick)\n").is_err());
 }
 
 #[test]

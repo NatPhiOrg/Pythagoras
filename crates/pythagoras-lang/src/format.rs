@@ -804,12 +804,13 @@ fn arith_prec(expr: &ArithExpr) -> u8 {
         ArithExpr::If { .. }
         | ArithExpr::Measure { .. }
         | ArithExpr::Apply { .. }
+        | ArithExpr::Cancel { .. }
         | ArithExpr::Repeat { .. }
         | ArithExpr::Map { .. }
         | ArithExpr::Zip { .. } => 0,
         ArithExpr::Range { .. } => 1,
         ArithExpr::Add { .. } | ArithExpr::Sub { .. } => 2,
-        ArithExpr::Mul { .. } | ArithExpr::Div { .. } | ArithExpr::Pair { .. } => 3,
+        ArithExpr::Mul { .. } | ArithExpr::Div { .. } => 3,
         ArithExpr::Pos { .. }
         | ArithExpr::Neg { .. }
         | ArithExpr::Simplify { .. }
@@ -850,9 +851,6 @@ fn fmt_arith(expr: &ArithExpr) -> String {
         ArithExpr::Mul { left, right, .. } => {
             format!("{} * {}", fmt_child(left, 3), fmt_child(right, 4))
         }
-        ArithExpr::Pair { left, right, .. } => {
-            format!("{} pair {}", fmt_child(left, 3), fmt_child(right, 4))
-        }
         ArithExpr::Div { left, right, .. } => {
             format!("{} / {}", fmt_child(left, 3), fmt_child(right, 4))
         }
@@ -863,6 +861,9 @@ fn fmt_arith(expr: &ArithExpr) -> String {
         ArithExpr::Direction { inner, .. } => format!("direction {}", fmt_child(inner, 4)),
         ArithExpr::Apply { change, target, .. } => {
             format!("apply {} to {}", fmt_child(change, 2), fmt_arith(target))
+        }
+        ArithExpr::Cancel { factor, ratio, .. } => {
+            format!("cancel {} in {}", fmt_child(factor, 2), fmt_arith(ratio))
         }
         ArithExpr::Repeat {
             times,

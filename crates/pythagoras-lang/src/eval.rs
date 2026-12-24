@@ -583,7 +583,6 @@ impl Env {
             ArithExpr::Add { left, right, .. }
             | ArithExpr::Sub { left, right, .. }
             | ArithExpr::Mul { left, right, .. }
-            | ArithExpr::Pair { left, right, .. }
             | ArithExpr::Div { left, right, .. }
             | ArithExpr::Measure {
                 total: left,
@@ -593,6 +592,11 @@ impl Env {
             | ArithExpr::Apply {
                 change: left,
                 target: right,
+                ..
+            }
+            | ArithExpr::Cancel {
+                factor: left,
+                ratio: right,
                 ..
             }
             | ArithExpr::Index {
@@ -825,6 +829,27 @@ impl Env {
                     format!("`simplify` expects a ratio, but got ({other})."),
                 )),
             },
+            ArithExpr::Cancel {
+                line,
+                factor,
+                ratio,
+            } => {
+                let f_val = self.eval_arith(factor)?;
+                let r_val = self.eval_arith(ratio)?;
+                let (Value::Amount(amt), Value::Ratio(r)) = (&f_val, &r_val) else {
+                    return Err(LangError::at(
+                        *line,
+                        format!(
+                            "`cancel` expects a positive amount and a ratio, but got {} ({f_val}) and {} ({r_val}).",
+                            f_val.kind_name(),
+                            r_val.kind_name(),
+                        ),
+                    ));
+                };
+                let cancelled = r.cancel(amt).map_err(|e| LangError::at(*line, e.message))?;
+                let note = format!("= {cancelled} (cancelled: {amt})");
+                Ok((Value::Ratio(cancelled), StmtNote::Inline(note)))
+            }
             ArithExpr::Add { line, left, right } | ArithExpr::Sub { line, left, right } => {
                 let is_add = matches!(expr, ArithExpr::Add { .. });
                 let op_sym = if is_add { "+" } else { "-" };
@@ -973,12 +998,12 @@ impl Env {
             | ArithExpr::Add { line, .. }
             | ArithExpr::Sub { line, .. }
             | ArithExpr::Mul { line, .. }
-            | ArithExpr::Pair { line, .. }
             | ArithExpr::Div { line, .. }
             | ArithExpr::Measure { line, .. }
             | ArithExpr::Simplify { line, .. }
             | ArithExpr::Direction { line, .. }
             | ArithExpr::Apply { line, .. }
+            | ArithExpr::Cancel { line, .. }
             | ArithExpr::Repeat { line, .. }
             | ArithExpr::If { line, .. }
             | ArithExpr::Call { line, .. }
@@ -1064,64 +1089,32 @@ impl Env {
                 let l = self.eval_arith(left)?;
                 let r = self.eval_arith(right)?;
                 match (l, r) {
-                    (Value::Amount(a), Value::Amount(b)) => {
-                        if let Some(c) = as_bare_count(&a) {
-                            Ok(Value::Amount(b.scale(&c)))
-                        } else if let Some(c) = as_bare_count(&b) {
-                            Ok(Value::Amount(a.scale(&c)))
-                        } else {
-                            Err(LangError::at(
-                                *line,
-                                format!(
-                                    "Scaling with '*' requires one bare count; to combine units use `({a}) pair ({b})`."
-                                ),
-                            ))
-                        }
-                    }
+                    (Value::Amount(a), Value::Amount(b)) => Ok(Value::Amount(
+                        a.pair(&b).map_err(|e| LangError::at(*line, e.message))?,
+                    )),
+                    (Value::Difference(d1), Value::Difference(d2)) => Ok(Value::Difference(
+                        d1.pair(&d2).map_err(|e| LangError::at(*line, e.message))?,
+                    )),
                     (Value::Amount(a), Value::Difference(d)) => {
                         if let Some(c) = as_bare_count(&a) {
                             Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
-                        } else if as_bare_signed(&d).is_some() {
-                            Err(LangError::at(
-                                *line,
-                                format!(
-                                    "Cannot multiply amount ({a}) by signed difference ({d}); amounts are non-negative. Use `(+{a}) * ({d})` for a signed difference."
-                                ),
-                            ))
                         } else {
                             Err(LangError::at(
                                 *line,
-                                format!("Cannot scale difference ({d}) by grained amount ({a})."),
+                                format!(
+                                    "Cannot multiply non-negative amount ({a}) by signed difference ({d}); write `(+{a}) * ({d})` for a signed difference."
+                                ),
                             ))
                         }
                     }
                     (Value::Difference(d), Value::Amount(a)) => {
                         if let Some(c) = as_bare_count(&a) {
                             Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
-                        } else if as_bare_signed(&d).is_some() {
-                            Err(LangError::at(
-                                *line,
-                                format!(
-                                    "Cannot multiply signed difference ({d}) by amount ({a}); amounts are non-negative. Use `({d}) * (+{a})` for a signed difference."
-                                ),
-                            ))
-                        } else {
-                            Err(LangError::at(
-                                *line,
-                                format!("Cannot scale difference ({d}) by grained amount ({a})."),
-                            ))
-                        }
-                    }
-                    (Value::Difference(d1), Value::Difference(d2)) => {
-                        if let Some(s) = as_bare_signed(&d1) {
-                            Ok(Value::Difference(d2.scale(&s)))
-                        } else if let Some(s) = as_bare_signed(&d2) {
-                            Ok(Value::Difference(d1.scale(&s)))
                         } else {
                             Err(LangError::at(
                                 *line,
                                 format!(
-                                    "Scaling a difference with '*' requires one bare signed count, but got ({d1}) and ({d2})."
+                                    "Cannot multiply signed difference ({d}) by non-negative amount ({a}); write `({d}) * (+{a})` for a signed difference."
                                 ),
                             ))
                         }
@@ -1155,26 +1148,6 @@ impl Env {
                     (a, b) => Err(LangError::at(
                         *line,
                         format!("Cannot multiply ({a}) and ({b})."),
-                    )),
-                }
-            }
-            ArithExpr::Pair { line, left, right } => {
-                let l = self.eval_arith(left)?;
-                let r = self.eval_arith(right)?;
-                match (l, r) {
-                    (Value::Amount(a), Value::Amount(b)) => Ok(Value::Amount(
-                        a.pair(&b).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Difference(a), Value::Difference(b)) => Ok(Value::Difference(
-                        a.pair(&b).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (a, b) => Err(LangError::at(
-                        *line,
-                        format!(
-                            "`pair` expects two amounts or two differences, but got {} ({a}) and {} ({b}).",
-                            a.kind_name(),
-                            b.kind_name(),
-                        ),
                     )),
                 }
             }
@@ -1299,6 +1272,28 @@ impl Env {
                         *line,
                         format!(
                             "`apply` expects a difference and an amount, but got ({c}) and ({t})."
+                        ),
+                    )),
+                }
+            }
+            ArithExpr::Cancel {
+                line,
+                factor,
+                ratio,
+            } => {
+                let f_val = self.eval_arith(factor)?;
+                let r_val = self.eval_arith(ratio)?;
+                match (f_val, r_val) {
+                    (Value::Amount(amt), Value::Ratio(r)) => Ok(Value::Ratio(
+                        r.cancel(&amt)
+                            .map_err(|e| LangError::at(*line, e.message))?,
+                    )),
+                    (f, r) => Err(LangError::at(
+                        *line,
+                        format!(
+                            "`cancel` expects a positive amount and a ratio, but got {} ({f}) and {} ({r}).",
+                            f.kind_name(),
+                            r.kind_name(),
                         ),
                     )),
                 }
