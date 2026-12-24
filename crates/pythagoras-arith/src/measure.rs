@@ -114,36 +114,37 @@ pub fn measure(total: impl Into<Difference>, step: &Amount) -> ArithResult<Measu
     })
 }
 
-/// An exact, **unreduced** ratio `numerator / denominator` (`denominator > 0`)
-/// carrying numerator and denominator [`Unit`]s (for example `20/40`, `47/10 px/tick`).
+/// An exact, **unreduced** ratio `numerator / denominator` (`denominator != 0`)
+/// carrying numerator and denominator [`Unit`]s (for example `20/40`, `47/10 px/tick`,
+/// `10/-5 px/tick`).
 ///
-/// Numeric factors are never silently reduced (`20/40 != 1/2` structurally).
-/// Use [`Ratio::same_proportion`] or [`Ratio::compare_proportion`] to compare
-/// proportions, and [`Ratio::simplify`] explicitly when you choose to drop a
-/// shared scale factor.
+/// Neither numeric factors nor denominator signs are silently altered (`20/40 != 1/2`,
+/// `10/-5 != -10/5` structurally). Use [`Ratio::same_proportion`] or
+/// [`Ratio::compare_proportion`] to compare proportions, and [`Ratio::simplify`]
+/// explicitly when you choose to reduce factors and normalize the sign.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Ratio {
     numerator: SignedCount,
-    denominator: Count,
+    denominator: SignedCount,
     top_unit: Unit,
     bottom_unit: Unit,
 }
 
 impl Ratio {
-    /// Construct an unreduced dimensionless ratio `numerator / denominator`.
+    /// Construct an unreduced dimensionless ratio `numerator / denominator` (`denominator != 0`).
     pub fn new(
         numerator: impl Into<SignedCount>,
-        denominator: impl Into<Count>,
+        denominator: impl Into<SignedCount>,
     ) -> ArithResult<Self> {
         Self::rate(numerator, denominator, Unit::bare(), Unit::bare())
     }
 
-    /// Construct an unreduced ratio `numerator / denominator` with `top_unit / bottom_unit`.
-    /// Matching unit factors cancel (`mm / mm` becomes dimensionless), while numeric
-    /// factors stay strictly unreduced.
+    /// Construct an unreduced ratio `numerator / denominator` (`denominator != 0`) with
+    /// `top_unit / bottom_unit`. Matching unit factors cancel (`mm / mm` becomes dimensionless),
+    /// while numeric factors and signs stay strictly unreduced.
     pub fn rate(
         numerator: impl Into<SignedCount>,
-        denominator: impl Into<Count>,
+        denominator: impl Into<SignedCount>,
         top_unit: Unit,
         bottom_unit: Unit,
     ) -> ArithResult<Self> {
@@ -165,13 +166,27 @@ impl Ratio {
     }
 
     /// Construct an unreduced ratio between two non-zero single-grain quantities
-    /// (`numerator` may be an [`Amount`] or [`Difference`]; `denominator` is a positive [`Amount`]).
+    /// (each may be an [`Amount`] or [`Difference`], preserving both signs).
     ///
-    /// For zero ratios, use [`Ratio::new`] or [`Ratio::rate`] so the intended unit is explicit.
-    pub fn between(numerator: impl Into<Difference>, denominator: &Amount) -> ArithResult<Self> {
+    /// For zero numerators, use [`Ratio::new`] or [`Ratio::rate`] so the intended unit is explicit.
+    pub fn between(
+        numerator: impl Into<Difference>,
+        denominator: impl Into<Difference>,
+    ) -> ArithResult<Self> {
         let numerator = numerator.into();
-        let (den_unit, den_count) =
-            require_positive_single_grain(denominator, "Ratio denominator")?;
+        let denominator = denominator.into();
+        if denominator.is_zero() {
+            return Err(ArithError::new(
+                ArithErrorCategory::DivisionByZero,
+                "Ratio denominator cannot be zero.",
+            ));
+        }
+        let Some((den_unit, den_count)) = denominator.single_term() else {
+            return Err(ArithError::new(
+                ArithErrorCategory::InvalidInput,
+                format!("Ratio denominator ({denominator}) must be a single-grain quantity."),
+            ));
+        };
         if numerator.is_zero() {
             return Err(ArithError::new(
                 ArithErrorCategory::InvalidInput,
@@ -199,8 +214,8 @@ impl Ratio {
         &self.numerator
     }
 
-    /// Exact positive denominator (`B` in `A/B`, always `>= 1`).
-    pub fn denominator(&self) -> &Count {
+    /// Exact non-zero denominator (`B` in `A/B`, preserving sign).
+    pub fn denominator(&self) -> &SignedCount {
         &self.denominator
     }
 
@@ -219,14 +234,14 @@ impl Ratio {
         self.numerator.is_zero()
     }
 
-    /// Sign direction of this ratio (`Down`, `Same`, or `Up`).
+    /// Overall sign direction of this ratio (`Down`, `Same`, or `Up`).
     pub fn direction(&self) -> Direction {
-        if self.numerator.is_positive() {
-            Direction::Up
-        } else if self.numerator.is_negative() {
-            Direction::Down
-        } else {
+        if self.numerator.is_zero() {
             Direction::Same
+        } else if self.numerator.is_negative() == self.denominator.is_negative() {
+            Direction::Up
+        } else {
+            Direction::Down
         }
     }
 
@@ -245,21 +260,23 @@ impl Ratio {
     }
 
     /// Check whether `self` and `other` represent the exact same proportion
-    /// (`A * D == C * B`), without discarding resolution from either ratio.
+    /// (`A * D == C * B`), without discarding resolution or signs from either ratio.
     pub fn same_proportion(&self, other: &Self) -> ArithResult<bool> {
         Ok(self.compare_proportion(other)? == Direction::Same)
     }
 
-    /// Compare two ratios with matching units via `A * D` vs `C * B`.
+    /// Compare two ratios with matching units via `A * D` vs `C * B`
+    /// (accounting for sign when one denominator is negative).
     pub fn compare_proportion(&self, other: &Self) -> ArithResult<Direction> {
         self.require_same_units(other, "compare")?;
-        let lhs = self
-            .numerator
-            .mul(&SignedCount::from_count(other.denominator.clone()));
-        let rhs = other
-            .numerator
-            .mul(&SignedCount::from_count(self.denominator.clone()));
-        Ok(match lhs.cmp(&rhs) {
+        let lhs = self.numerator.mul(&other.denominator);
+        let rhs = other.numerator.mul(&self.denominator);
+        let ord = if self.denominator.is_negative() != other.denominator.is_negative() {
+            rhs.cmp(&lhs)
+        } else {
+            lhs.cmp(&rhs)
+        };
+        Ok(match ord {
             Ordering::Less => Direction::Down,
             Ordering::Equal => Direction::Same,
             Ordering::Greater => Direction::Up,
@@ -287,12 +304,8 @@ impl Ratio {
                 self.bottom_unit.clone(),
             );
         }
-        let left = self
-            .numerator
-            .mul(&SignedCount::from_count(other.denominator.clone()));
-        let right = other
-            .numerator
-            .mul(&SignedCount::from_count(self.denominator.clone()));
+        let left = self.numerator.mul(&other.denominator);
+        let right = other.numerator.mul(&self.denominator);
         let den = self.denominator.mul(&other.denominator);
         Self::rate(
             left.add(&right),
@@ -307,7 +320,7 @@ impl Ratio {
         self.add(&other.negate())
     }
 
-    /// Exact multiplication `(a * c) / (b * d)` combining units (never auto-reduces numbers).
+    /// Exact multiplication `(a * c) / (b * d)` combining units (never auto-reduces).
     pub fn mul(&self, other: &Self) -> ArithResult<Self> {
         let top = self.top_unit.pair(&other.top_unit)?;
         let bottom = self.bottom_unit.pair(&other.bottom_unit)?;
@@ -319,7 +332,7 @@ impl Ratio {
         )
     }
 
-    /// Exact division `(a * d) / (b * c)` dividing units (never auto-reduces numbers).
+    /// Exact division `(a * d) / (b * c)` dividing units (never auto-reduces or shifts signs).
     pub fn divide(&self, other: &Self) -> ArithResult<Self> {
         if other.is_zero() {
             return Err(ArithError::new(
@@ -327,36 +340,37 @@ impl Ratio {
                 format!("Cannot divide ratio ({self}) by zero ratio ({other})."),
             ));
         }
-        let raw_num = self
-            .numerator
-            .mul(&SignedCount::from_count(other.denominator.clone()));
-        let num = if other.numerator.is_negative() {
-            raw_num.negate()
-        } else {
-            raw_num
-        };
-        let den = self.denominator.mul(other.numerator.magnitude());
+        let num = self.numerator.mul(&other.denominator);
+        let den = self.denominator.mul(&other.numerator);
         let top = self.top_unit.pair(&other.bottom_unit)?;
         let bottom = self.bottom_unit.pair(&other.top_unit)?;
         Self::rate(num, den, top, bottom)
     }
 
-    /// Explicit, opt-in simplification to lowest terms, returning
-    /// `(simplified_ratio, dropped_scale_factor)`.
+    /// Explicit, opt-in simplification to lowest terms with a positive denominator,
+    /// returning `(simplified_ratio, dropped_scale_factor)`.
     pub fn simplify(&self) -> (Self, Count) {
-        let g = Count::gcd(self.numerator.magnitude(), &self.denominator);
-        if g.is_zero() || g.is_one() {
-            return (self.clone(), Count::one());
-        }
-        let (num_mag, _) = self.numerator.magnitude().div_rem_nonzero(&g);
-        let (den, _) = self.denominator.div_rem_nonzero(&g);
+        let g = Count::gcd(self.numerator.magnitude(), self.denominator.magnitude());
+        let (num_mag, den_mag) = if g.is_zero() || g.is_one() {
+            (
+                self.numerator.magnitude().clone(),
+                self.denominator.magnitude().clone(),
+            )
+        } else {
+            (
+                self.numerator.magnitude().div_rem_nonzero(&g).0,
+                self.denominator.magnitude().div_rem_nonzero(&g).0,
+            )
+        };
+        let result_neg = self.numerator.is_negative() != self.denominator.is_negative();
         let reduced = Self {
-            numerator: SignedCount::from_parts(self.numerator.is_negative(), num_mag),
-            denominator: den,
+            numerator: SignedCount::from_parts(result_neg, num_mag),
+            denominator: SignedCount::from_count(den_mag),
             top_unit: self.top_unit.clone(),
             bottom_unit: self.bottom_unit.clone(),
         };
-        (reduced, g)
+        let factor = if g.is_zero() { Count::one() } else { g };
+        (reduced, factor)
     }
 
     fn format_units(&self) -> String {
@@ -372,7 +386,7 @@ impl Ratio {
 
 impl fmt::Display for Ratio {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.denominator.is_one() {
+        if self.denominator == SignedCount::one() {
             write!(f, "{}", self.numerator)?;
             if !self.top_unit.is_bare() && self.bottom_unit.is_bare() {
                 write!(f, "{}", self.top_unit)?;
@@ -393,10 +407,8 @@ impl fmt::Display for Ratio {
 pub fn repeat<T>(times: &Count, initial: T, mut step_fn: impl FnMut(T) -> T) -> T {
     let mut state = initial;
     let mut remaining = times.clone();
-    let one = Count::one();
-    while let Some(next) = remaining.checked_sub(&one) {
+    while remaining.decrement_in_place() {
         state = step_fn(state);
-        remaining = next;
     }
     state
 }

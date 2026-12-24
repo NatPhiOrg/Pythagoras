@@ -181,15 +181,15 @@ pub enum Step {
         /// 1-based step number of the `Distinct` fact.
         distinct_step: usize,
     },
-    /// Optional proof by contradiction: suppose `left = right` (pre-loaded as step 1
-    /// of the subproof), run `steps`, and if a contradiction is reached, establish
-    /// `left != right`.
+    /// Optional proof by contradiction: suppose `left = right` (referenced as step `0`
+    /// inside the subproof), run `steps` (numbered `1, 2, ...`), and if a contradiction
+    /// is reached, establish `left != right`.
     ProveDistinct {
         /// First expression.
         left: Expression,
         /// Second expression.
         right: Expression,
-        /// Subproof steps starting at step 2 (step 1 is automatically `left = right`).
+        /// Derived subproof steps numbered `1, 2, ...` (step `0` refers to the temporary assumption `left = right`).
         steps: Vec<Step>,
     },
 }
@@ -684,6 +684,15 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
             return Err(CoreError::new(
                 ErrorCategory::InvalidInput,
                 "Proof variable name cannot be empty or contain control characters.",
+            ));
+        }
+        if space.has_symbol(vname) {
+            return Err(CoreError::new(
+                ErrorCategory::AlreadyDeclared,
+                format!(
+                    "Proof variable \"{vname}\" cannot share a name with declared symbol \"{vname}\" in space \"{}\".",
+                    space.name()
+                ),
             ));
         }
         if !space.has_kind(vkind) {

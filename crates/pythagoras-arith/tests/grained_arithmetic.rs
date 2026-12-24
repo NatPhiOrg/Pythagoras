@@ -284,7 +284,7 @@ fn exact_measurement_obeys_euclidean_division_and_resolution_invariance() {
 fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     let twenty_fortieths = Ratio::between(
         Amount::grain(20u64, "mm").unwrap(),
-        &Amount::grain(40u64, "mm").unwrap(),
+        Amount::grain(40u64, "mm").unwrap(),
     )
     .unwrap();
     let one_half = Ratio::new(1i64, 2u64).unwrap();
@@ -307,7 +307,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     let tick = Unit::of("tick").unwrap();
     let speed = Ratio::between(
         Amount::grain(47u64, "px").unwrap(),
-        &Amount::grain(10u64, "tick").unwrap(),
+        Amount::grain(10u64, "tick").unwrap(),
     )
     .unwrap();
     assert_eq!(speed.to_string(), "47/10 px/tick");
@@ -323,12 +323,44 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     assert_eq!(accel.to_string(), "47/100 px/tick^2");
 
     // Zero numerator in Ratio::between fails clearly; Ratio::rate states zero speed cleanly.
-    let err = Ratio::between(Amount::zero(), &Amount::grain(10u64, "tick").unwrap()).unwrap_err();
+    let err = Ratio::between(Amount::zero(), Amount::grain(10u64, "tick").unwrap()).unwrap_err();
     assert_eq!(err.category, ArithErrorCategory::InvalidInput);
     assert!(err.to_string().contains("Ratio::rate"));
 
     let zero_speed = Ratio::rate(0i64, 10u64, px, tick).unwrap();
     assert_eq!(zero_speed.add(&speed).unwrap().to_string(), "47/10 px/tick");
+
+    // Negative denominators preserve directional sign losslessly until explicit simplify().
+    let neg_den = Ratio::between(
+        Amount::grain(10u64, "px").unwrap(),
+        Difference::grain(-5i64, "tick").unwrap(),
+    )
+    .unwrap();
+    let neg_num = Ratio::between(
+        Difference::grain(-10i64, "px").unwrap(),
+        Amount::grain(5u64, "tick").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(neg_den.to_string(), "10/-5 px/tick");
+    assert_ne!(neg_den, neg_num);
+    assert!(neg_den.same_proportion(&neg_num).unwrap());
+    assert_eq!(neg_den.direction(), Direction::Down);
+    assert_eq!(
+        Ratio::new(1i64, -2i64)
+            .unwrap()
+            .compare_proportion(&Ratio::new(1i64, 2i64).unwrap())
+            .unwrap(),
+        Direction::Down
+    );
+    let (norm, norm_factor) = neg_den.simplify();
+    assert_eq!(norm.to_string(), "-2 px/tick");
+    assert_eq!(norm_factor, Count::from(5u64));
+
+    // Hyphens are rejected inside grain names so grains never collide with subtraction.
+    assert_eq!(
+        Unit::of("a-b").unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
 
     assert_eq!(
         speed.same_proportion(&one_half).unwrap_err().category,

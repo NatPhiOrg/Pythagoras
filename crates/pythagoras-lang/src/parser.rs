@@ -397,6 +397,14 @@ impl Parser {
 
     fn parse_arith_unary(&mut self) -> LangResult<ArithExpr> {
         let line = self.line();
+        if matches!(self.peek().kind, TokenKind::Plus) {
+            self.advance();
+            let inner = self.parse_arith_unary()?;
+            return Ok(ArithExpr::Pos {
+                line,
+                inner: Box::new(inner),
+            });
+        }
         if matches!(self.peek().kind, TokenKind::Minus) {
             self.advance();
             let inner = self.parse_arith_unary()?;
@@ -578,12 +586,16 @@ impl Parser {
         let (conditions, conclusion) = if self.consume_word("if") {
             let mut conds = Vec::new();
             loop {
+                self.skip_newlines();
                 conds.push(self.parse_space_claim(true)?);
+                self.skip_newlines();
                 if !self.consume_word("and") {
                     break;
                 }
             }
+            self.skip_newlines();
             self.expect_word("then")?;
+            self.skip_newlines();
             let concl = self.parse_space_claim(false)?;
             (conds, concl)
         } else {

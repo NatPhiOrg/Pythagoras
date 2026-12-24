@@ -264,8 +264,66 @@ fn audit_fixes_cover_precedence_prefix_ops_step_numbers_and_human_errors() {
     // Fix 5: parser errors never leak raw Rust enum names like `Word(...)` or `RBrace`.
     let parse_err = run_source("let x = +\n").unwrap_err();
     let msg = parse_err.to_string();
-    assert!(msg.contains("'+'"));
-    assert!(!msg.contains("Plus"));
+    assert!(msg.contains("end of line"));
+    assert!(!msg.contains("Newline"));
+
+    // Strict Amount vs Difference separation + unary `+` for signed differences.
+    let signed_ok = r#"
+        let net = (-3a) + (+4a)
+        let scaled = (-3) * (+4px)
+        let rate_neg = 10px / (-5tick)
+        let zero_rate = 0px / 10tick
+        check net == +1a
+        check scaled == -12px
+        check rate_neg != (-10px) / 5tick
+        check same_proportion(rate_neg, (-10px) / 5tick)
+        check simplify rate_neg == (-2px) / 1tick
+        check zero_rate + (5px / 10tick) == 5px / 10tick
+    "#;
+    let signed_report = run_source(signed_ok).unwrap();
+    assert_eq!(signed_report.checks_passed, 6);
+
+    let mix_err = run_source("let bad = -3a + 4a\n").unwrap_err();
+    assert!(mix_err.to_string().contains("apply"));
+    assert!(mix_err.to_string().contains("(+4a)"));
+
+    let neg_scale_err = run_source("let bad = (-3) * 4px\n").unwrap_err();
+    assert!(neg_scale_err.to_string().contains("(+4px)"));
+
+    // Late `grains` block after arithmetic is rejected cleanly.
+    let late_grains = r#"
+        let x = 1mm
+        grains
+        {
+          base px
+          1mm = 1000px
+        }
+    "#;
+    let late_err = run_source(late_grains).unwrap_err();
+    assert!(late_err.to_string().contains("must appear before"));
+
+    // Multi-line `if ... then ...` rule in a `space` parses and verifies cleanly.
+    let multiline_rule = r#"
+        space "Multi"
+        {
+          kind Thing
+          symbols:
+            a, b : Thing
+          rule step_rule (X: Thing, Y: Thing):
+            if X = Y
+            then Y = X
+          rule given: a = b
+        }
+
+        prove (b = a) in "Multi"
+        {
+          1. a = b   by given
+          2. b = a   by step_rule (X = a, Y = b) because of line 1
+          Conclusion: (b = a) from line 2
+        }
+    "#;
+    let multi_report = run_source(multiline_rule).unwrap();
+    assert_eq!(multi_report.proofs.len(), 1);
 }
 
 #[test]

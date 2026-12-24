@@ -645,14 +645,17 @@ fn append_glossary(decl: &ProofDecl, verified: &VerifiedProof, out: &mut Vec<Str
     out.push(String::new());
 
     if !usage.symbols.is_empty() {
-        let mut sym_parts = Vec::new();
+        let mut by_kind: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for sym in &usage.symbols {
             let kind = space
                 .check_expr(&Expression::symbol(sym), &BTreeMap::new())
                 .unwrap_or_else(|_| "?".to_string());
-            sym_parts.push(format!("{sym} : {kind}"));
+            by_kind.entry(kind).or_default().push(sym.clone());
         }
-        out.push(format!("#   symbols: {}", sym_parts.join(", ")));
+        out.push("#   symbols:".to_string());
+        for (kind, syms) in by_kind {
+            out.push(format!("#     {} : {kind}", syms.join(", ")));
+        }
         out.push(String::new());
     }
 
@@ -758,6 +761,7 @@ fn fmt_arith(expr: &ArithExpr) -> String {
             digits, factors, ..
         } => format!("{digits}{}", format_unit_factors(factors)),
         ArithExpr::Var { name, .. } => name.clone(),
+        ArithExpr::Pos { inner, .. } => format!("+{}", fmt_arith_atom(inner)),
         ArithExpr::Neg { inner, .. } => format!("-{}", fmt_arith_atom(inner)),
         ArithExpr::Add { left, right, .. } => {
             format!("{} + {}", fmt_arith(left), fmt_arith(right))

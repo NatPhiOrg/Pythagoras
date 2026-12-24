@@ -28,13 +28,11 @@ pub(crate) fn validate_grain_name(name: &str) -> ArithResult<()> {
     }
     if !bytes
         .iter()
-        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
     {
         return Err(ArithError::new(
             ArithErrorCategory::InvalidInput,
-            format!(
-                "Grain name \"{name}\" may only contain letters, digits, underscores, and hyphens."
-            ),
+            format!("Grain name \"{name}\" may only contain letters, digits, and underscores."),
         ));
     }
     Ok(())

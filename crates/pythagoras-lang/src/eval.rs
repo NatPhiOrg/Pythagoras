@@ -114,6 +114,7 @@ pub(crate) fn eval_program_with_notes(program: &Program) -> LangResult<(RunRepor
 
 struct Env {
     grain_table: Option<GrainTable>,
+    has_run_arith: bool,
     bindings: BTreeMap<String, Value>,
     spaces: BTreeMap<String, Space>,
     outputs: Vec<String>,
@@ -129,6 +130,7 @@ impl Env {
         spaces.insert(default_arith.name().to_string(), default_arith);
         Ok(Self {
             grain_table: None,
+            has_run_arith: false,
             bindings: BTreeMap::new(),
             spaces,
             outputs: Vec::new(),
@@ -139,8 +141,20 @@ impl Env {
 
     fn exec_stmt(&mut self, stmt: &Stmt) -> LangResult<StmtNote> {
         match stmt {
-            Stmt::Grains { decls, .. } => {
-                let table = self.grain_table.get_or_insert_with(GrainTable::new);
+            Stmt::Grains { line, decls } => {
+                if self.grain_table.is_some() {
+                    return Err(LangError::at(
+                        *line,
+                        "A file can only declare one `grains { ... }` block.",
+                    ));
+                }
+                if self.has_run_arith {
+                    return Err(LangError::at(
+                        *line,
+                        "`grains { ... }` must appear before any `let`, `show`, or `check` statements so every quantity resolves under the same unit table.",
+                    ));
+                }
+                let mut table = GrainTable::new();
                 for decl in decls {
                     match decl {
                         GrainDecl::Base { line, name } => {
@@ -162,20 +176,26 @@ impl Env {
                         }
                     }
                 }
+                self.grain_table = Some(table);
                 Ok(StmtNote::None)
             }
             Stmt::Let { name, expr, .. } => {
+                self.has_run_arith = true;
                 let (val, note) = self.eval_arith_traced(expr)?;
                 self.bindings.insert(name.clone(), val);
                 Ok(note)
             }
             Stmt::Show { expr, .. } => {
+                self.has_run_arith = true;
                 let val = self.eval_arith(expr)?;
                 let text = val.to_string();
                 self.outputs.push(text.clone());
                 Ok(StmtNote::Inline(format!("prints: {text}")))
             }
-            Stmt::Check { line, check } => self.exec_check(*line, check),
+            Stmt::Check { line, check } => {
+                self.has_run_arith = true;
+                self.exec_check(*line, check)
+            }
             Stmt::Space(decl) => {
                 self.exec_space(decl)?;
                 Ok(StmtNote::None)
@@ -231,9 +251,7 @@ impl Env {
                         format!("Check failed: ({r1}) and ({r2}) do not have the same proportion."),
                     ));
                 }
-                let prod = r1
-                    .numerator()
-                    .mul(&SignedCount::from_count(r2.denominator().clone()));
+                let prod = r1.numerator().mul(r2.denominator());
                 StmtNote::Inline(format!(
                     "OK: {} * {} == {} * {} (both {prod})",
                     r1.numerator(),
@@ -263,9 +281,16 @@ impl Env {
             }
             ArithExpr::Simplify { line, inner } => match self.eval_arith(inner)? {
                 Value::Ratio(r) => {
+                    let sign_flipped = r.denominator().is_negative();
                     let (reduced, dropped) = r.simplify();
                     let note = if dropped == Count::one() {
-                        format!("= {reduced} (already reduced)")
+                        if sign_flipped {
+                            format!("= {reduced} (normalized sign)")
+                        } else {
+                            format!("= {reduced} (already reduced)")
+                        }
+                    } else if sign_flipped {
+                        format!("= {reduced} (dropped factor: {dropped}, normalized sign)")
                     } else {
                         format!("= {reduced} (dropped factor: {dropped})")
                     };
@@ -454,6 +479,15 @@ impl Env {
             ArithExpr::Var { line, name } => self.bindings.get(name).cloned().ok_or_else(|| {
                 LangError::at(*line, format!("Variable \"{name}\" is not defined."))
             }),
+            ArithExpr::Pos { line, inner } => match self.eval_arith(inner)? {
+                Value::Amount(a) => Ok(Value::Difference(Difference::from(&a))),
+                Value::Difference(d) => Ok(Value::Difference(d)),
+                Value::Ratio(r) => Ok(Value::Ratio(r)),
+                other => Err(LangError::at(
+                    *line,
+                    format!("Cannot apply unary '+' to ({other})."),
+                )),
+            },
             ArithExpr::Neg { line, inner } => match self.eval_arith(inner)? {
                 Value::Amount(a) => Ok(Value::Difference(Difference::from(&a).negate())),
                 Value::Difference(d) => Ok(Value::Difference(d.negate())),
@@ -489,28 +523,65 @@ impl Env {
                         }
                     }
                     (Value::Amount(a), Value::Difference(d)) => {
-                        let Some(c) = as_bare_count(&a) else {
-                            return Err(LangError::at(
+                        if let Some(c) = as_bare_count(&a) {
+                            Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
+                        } else if as_bare_signed(&d).is_some() {
+                            Err(LangError::at(
+                                *line,
+                                format!(
+                                    "Cannot multiply amount ({a}) by signed difference ({d}); amounts are non-negative. Use `(+{a}) * ({d})` for a signed difference."
+                                ),
+                            ))
+                        } else {
+                            Err(LangError::at(
                                 *line,
                                 format!("Cannot scale difference ({d}) by grained amount ({a})."),
-                            ));
-                        };
-                        Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
+                            ))
+                        }
                     }
                     (Value::Difference(d), Value::Amount(a)) => {
-                        let Some(c) = as_bare_count(&a) else {
-                            return Err(LangError::at(
+                        if let Some(c) = as_bare_count(&a) {
+                            Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
+                        } else if as_bare_signed(&d).is_some() {
+                            Err(LangError::at(
+                                *line,
+                                format!(
+                                    "Cannot multiply signed difference ({d}) by amount ({a}); amounts are non-negative. Use `({d}) * (+{a})` for a signed difference."
+                                ),
+                            ))
+                        } else {
+                            Err(LangError::at(
                                 *line,
                                 format!("Cannot scale difference ({d}) by grained amount ({a})."),
-                            ));
-                        };
-                        Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
+                            ))
+                        }
+                    }
+                    (Value::Difference(d1), Value::Difference(d2)) => {
+                        if let Some(s) = as_bare_signed(&d1) {
+                            Ok(Value::Difference(d2.scale(&s)))
+                        } else if let Some(s) = as_bare_signed(&d2) {
+                            Ok(Value::Difference(d1.scale(&s)))
+                        } else {
+                            Err(LangError::at(
+                                *line,
+                                format!(
+                                    "Scaling a difference with '*' requires one bare signed count, but got ({d1}) and ({d2})."
+                                ),
+                            ))
+                        }
                     }
                     (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(
                         a.mul(&b).map_err(|e| LangError::at(*line, e.message))?,
                     )),
                     (Value::Ratio(r), Value::Amount(a)) | (Value::Amount(a), Value::Ratio(r)) => {
-                        let rhs = amount_to_unit_ratio(&a, *line)?;
+                        let rhs = diff_to_unit_ratio(&Difference::from(&a), *line)?;
+                        Ok(Value::Ratio(
+                            r.mul(&rhs).map_err(|e| LangError::at(*line, e.message))?,
+                        ))
+                    }
+                    (Value::Ratio(r), Value::Difference(d))
+                    | (Value::Difference(d), Value::Ratio(r)) => {
+                        let rhs = diff_to_unit_ratio(&d, *line)?;
                         Ok(Value::Ratio(
                             r.mul(&rhs).map_err(|e| LangError::at(*line, e.message))?,
                         ))
@@ -542,28 +613,31 @@ impl Env {
                         a.divide(&b).map_err(|e| LangError::at(*line, e.message))?,
                     )),
                     (Value::Ratio(a), Value::Amount(b)) => {
-                        let rhs = amount_to_unit_ratio(&b, *line)?;
+                        let rhs = diff_to_unit_ratio(&Difference::from(&b), *line)?;
+                        Ok(Value::Ratio(
+                            a.divide(&rhs)
+                                .map_err(|e| LangError::at(*line, e.message))?,
+                        ))
+                    }
+                    (Value::Ratio(a), Value::Difference(d)) => {
+                        let rhs = diff_to_unit_ratio(&d, *line)?;
                         Ok(Value::Ratio(
                             a.divide(&rhs)
                                 .map_err(|e| LangError::at(*line, e.message))?,
                         ))
                     }
                     (Value::Amount(a), Value::Amount(b)) => {
-                        if a.is_zero() {
-                            if let Some(den) = as_bare_count(&b) {
-                                return Ok(Value::Ratio(
-                                    Ratio::new(0i64, den)
-                                        .map_err(|e| LangError::at(*line, e.message))?,
-                                ));
-                            }
-                        }
-                        Ok(Value::Ratio(
-                            Ratio::between(a, &b).map_err(|e| LangError::at(*line, e.message))?,
-                        ))
+                        self.eval_ratio_div(*line, left, Difference::from(&a), Difference::from(&b))
                     }
-                    (Value::Difference(d), Value::Amount(b)) => Ok(Value::Ratio(
-                        Ratio::between(d, &b).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
+                    (Value::Difference(d), Value::Amount(b)) => {
+                        self.eval_ratio_div(*line, left, d, Difference::from(&b))
+                    }
+                    (Value::Amount(a), Value::Difference(d)) => {
+                        self.eval_ratio_div(*line, left, Difference::from(&a), d)
+                    }
+                    (Value::Difference(d1), Value::Difference(d2)) => {
+                        self.eval_ratio_div(*line, left, d1, d2)
+                    }
                     (a, b) => Err(LangError::at(
                         *line,
                         format!("Cannot form ratio ({a}) / ({b})."),
@@ -634,6 +708,62 @@ impl Env {
                 var,
                 body,
             } => self.eval_repeat(*line, times, start, var, body, None),
+        }
+    }
+
+    fn eval_ratio_div(
+        &self,
+        line: usize,
+        left_ast: &ArithExpr,
+        num: Difference,
+        den: Difference,
+    ) -> LangResult<Value> {
+        if den.is_zero() {
+            return Err(LangError::at(line, "Ratio denominator cannot be zero."));
+        }
+        let Some((den_unit, den_count)) = den.single_term() else {
+            return Err(LangError::at(
+                line,
+                format!("Ratio denominator ({den}) must be a single-grain quantity."),
+            ));
+        };
+        if num.is_zero() {
+            let top_unit = self.zero_literal_unit(left_ast, line)?;
+            return Ok(Value::Ratio(
+                Ratio::rate(0i64, den_count.clone(), top_unit, den_unit.clone())
+                    .map_err(|e| LangError::at(line, e.message))?,
+            ));
+        }
+        Ok(Value::Ratio(
+            Ratio::between(num, den).map_err(|e| LangError::at(line, e.message))?,
+        ))
+    }
+
+    fn zero_literal_unit(&self, expr: &ArithExpr, line: usize) -> LangResult<Unit> {
+        match expr {
+            ArithExpr::Grained { factors, .. } => {
+                let mut unit = Unit::bare();
+                for (name, exp) in factors {
+                    let single = Unit::of(name)
+                        .and_then(|u| u.pow(*exp))
+                        .map_err(|e| LangError::at(line, e.message))?;
+                    unit = unit
+                        .pair(&single)
+                        .map_err(|e| LangError::at(line, e.message))?;
+                }
+                if let Some(table) = &self.grain_table {
+                    let (base_unit, _) = table
+                        .resolve_unit(&unit)
+                        .map_err(|e| LangError::at(line, e.message))?;
+                    Ok(base_unit)
+                } else {
+                    Ok(unit)
+                }
+            }
+            ArithExpr::Pos { inner, .. } | ArithExpr::Neg { inner, .. } => {
+                self.zero_literal_unit(inner, line)
+            }
+            _ => Ok(Unit::bare()),
         }
     }
 
@@ -806,6 +936,18 @@ fn apply_add(line: usize, left: Value, right: Value) -> LangResult<Value> {
         (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(
             a.add(&b).map_err(|e| LangError::at(line, e.message))?,
         )),
+        (Value::Difference(d), Value::Amount(a)) => Err(LangError::at(
+            line,
+            format!(
+                "Cannot mix signed difference ({d}) with non-negative amount ({a}): use `apply ({d}) to ({a})` for an amount, or `({d}) + (+{a})` for a signed difference."
+            ),
+        )),
+        (Value::Amount(a), Value::Difference(d)) => Err(LangError::at(
+            line,
+            format!(
+                "Cannot mix non-negative amount ({a}) with signed difference ({d}): use `apply ({d}) to ({a})` for an amount, or `(+{a}) + ({d})` for a signed difference."
+            ),
+        )),
         (a, b) => Err(LangError::at(line, format!("Cannot add ({a}) and ({b})."))),
     }
 }
@@ -816,6 +958,18 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
         (Value::Difference(a), Value::Difference(b)) => Ok(Value::Difference(a.sub(&b))),
         (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(
             a.sub(&b).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Difference(d), Value::Amount(a)) => Err(LangError::at(
+            line,
+            format!(
+                "Cannot subtract non-negative amount ({a}) from signed difference ({d}): write `({d}) - (+{a})` for a signed difference."
+            ),
+        )),
+        (Value::Amount(a), Value::Difference(d)) => Err(LangError::at(
+            line,
+            format!(
+                "Cannot subtract signed difference ({d}) from non-negative amount ({a}): write `(+{a}) - ({d})` for a signed difference."
+            ),
         )),
         (a, b) => Err(LangError::at(
             line,
@@ -848,23 +1002,30 @@ fn as_bare_count(amount: &Amount) -> Option<Count> {
     }
 }
 
-fn amount_to_unit_ratio(amount: &Amount, line: usize) -> LangResult<Ratio> {
-    if amount.is_zero() {
-        return Ratio::new(0i64, 1u64).map_err(|e| LangError::at(line, e.message));
+fn as_bare_signed(diff: &Difference) -> Option<SignedCount> {
+    if diff.is_zero() {
+        return Some(SignedCount::zero());
     }
-    let Some((unit, count)) = amount.single_term() else {
+    let (unit, count) = diff.single_term()?;
+    if unit.is_bare() {
+        Some(count.clone())
+    } else {
+        None
+    }
+}
+
+fn diff_to_unit_ratio(diff: &Difference, line: usize) -> LangResult<Ratio> {
+    if diff.is_zero() {
+        return Ratio::new(0i64, 1i64).map_err(|e| LangError::at(line, e.message));
+    }
+    let Some((unit, count)) = diff.single_term() else {
         return Err(LangError::at(
             line,
-            format!("Expected a single-grain amount for ratio operation, got ({amount})."),
+            format!("Expected a single-grain quantity for ratio operation, got ({diff})."),
         ));
     };
-    Ratio::rate(
-        SignedCount::from_count(count.clone()),
-        1u64,
-        unit.clone(),
-        Unit::bare(),
-    )
-    .map_err(|e| LangError::at(line, e.message))
+    Ratio::rate(count.clone(), 1i64, unit.clone(), Unit::bare())
+        .map_err(|e| LangError::at(line, e.message))
 }
 
 fn lower_expr(expr: &SpaceExpr, vars: &BTreeMap<String, String>) -> Expression {

@@ -111,6 +111,13 @@ pub enum ArithExpr {
         /// Variable name.
         name: String,
     },
+    /// Explicit upward signed difference (`+4a`, `+4px`).
+    Pos {
+        /// 1-based source line.
+        line: usize,
+        /// Inner expression.
+        inner: Box<ArithExpr>,
+    },
     /// Unary negation (`-47mm`, `-x`).
     Neg {
         /// 1-based source line.

@@ -852,6 +852,26 @@ fn prove_distinct_derives_new_inequalities_by_contradiction() {
     let err = verify_proof(&s, &no_contra).unwrap_err();
     assert_eq!(err.category, ErrorCategory::InvalidProof);
     assert!(err.to_string().contains("did not reach a contradiction"));
+
+    // Rules and proofs cannot declare placeholder variables that shadow existing symbols.
+    let shadow_rule = s.add_rule(
+        "shadow_attempt",
+        vars(&[("0", "Amount")]),
+        Expression::var("0"),
+        Expression::var("0"),
+    );
+    assert_eq!(
+        shadow_rule.unwrap_err().category,
+        ErrorCategory::AlreadyDeclared
+    );
+
+    let mut shadow_proof = ProofScript::new("Shadowing proof variable");
+    shadow_proof.add_var("0", "Amount").unwrap();
+    shadow_proof.push(Step::Same(Expression::var("0")));
+    assert_eq!(
+        verify_proof(&s, &shadow_proof).unwrap_err().category,
+        ErrorCategory::AlreadyDeclared
+    );
 }
 
 #[test]

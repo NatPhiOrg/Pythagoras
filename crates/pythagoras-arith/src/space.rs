@@ -13,7 +13,7 @@ fn kind_vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// Build the explicitly declared Layer 0 [`Space`] for Grained Arithmetic.
 ///
-/// Declares kinds (`Amount`, `Difference`), operations (`+`, `-`, `pair`),
+/// Declares kinds (`Amount`, `Difference`), operations (`+`, `-`),
 /// equality rules (`grouping`, `order`, `add_zero_right`, `add_zero_left`, `self_difference`),
 /// conditional rules (`cancel_add`: `if A + C = B + C, then A = B`, and
 /// `no_cancel_to_zero`: `if A + B = 0, then A = 0`), and distinctness
@@ -39,12 +39,6 @@ pub fn grained_arithmetic_space() -> CoreResult<Space> {
         vec!["Amount".into(), "Amount".into()],
         "Difference",
         Notation::Infix,
-    )?;
-    space.add_op(
-        "pair",
-        vec!["Amount".into(), "Amount".into()],
-        "Amount",
-        Notation::Call,
     )?;
 
     let va = Expression::var("A");

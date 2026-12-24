@@ -56,12 +56,70 @@ impl Count {
             ));
         }
         let mut acc = Self::zero();
-        let ten = Self::from(10u64);
-        for b in text.bytes() {
-            let digit = u64::from(b.saturating_sub(b'0'));
-            acc = acc.mul(&ten).add(&Self::from(digit));
+        // Process up to 19 base-10 digits per pass (10^19 < 2^64).
+        for chunk in text.as_bytes().chunks(19) {
+            let mut pow10: u64 = 1;
+            let mut val: u64 = 0;
+            for &b in chunk {
+                pow10 = pow10.saturating_mul(10);
+                val = val
+                    .saturating_mul(10)
+                    .saturating_add(u64::from(b.saturating_sub(b'0')));
+            }
+            acc.mul_add_u64(pow10, val);
         }
         Ok(acc)
+    }
+
+    fn mul_add_u64(&mut self, mul: u64, add: u64) {
+        let mut carry = u128::from(add);
+        let m = u128::from(mul);
+        for slot in &mut self.limbs {
+            let total = u128::from(*slot).saturating_mul(m).saturating_add(carry);
+            *slot = low_u64(total);
+            carry = u128::from(high_u64(total));
+        }
+        if carry != 0 {
+            self.limbs.push(low_u64(carry));
+        }
+        while self.limbs.last() == Some(&0) {
+            self.limbs.pop();
+        }
+    }
+
+    /// Decrement `self` by `1` in place, returning `true` if `self` was positive
+    /// (and `false` without changing `self` if it was already `0`).
+    pub(crate) fn decrement_in_place(&mut self) -> bool {
+        if self.limbs.is_empty() {
+            return false;
+        }
+        for slot in &mut self.limbs {
+            if *slot > 0 {
+                *slot = slot.saturating_sub(1);
+                break;
+            }
+            *slot = u64::MAX;
+        }
+        while self.limbs.last() == Some(&0) {
+            self.limbs.pop();
+        }
+        true
+    }
+
+    /// Exact schoolbook base-2^64 long division by a non-zero `u64` divisor.
+    fn div_rem_u64(&self, divisor: u64) -> (Self, u64) {
+        let d = u128::from(divisor);
+        let mut q = vec![0u64; self.limbs.len()];
+        let mut rem: u128 = 0;
+        for (i, &limb) in self.limbs.iter().enumerate().rev() {
+            let cur = rem.wrapping_shl(64) | u128::from(limb);
+            let digit = cur.checked_div(d).unwrap_or(0);
+            rem = cur.checked_rem(d).unwrap_or(0);
+            if let Some(slot) = q.get_mut(i) {
+                *slot = low_u64(digit);
+            }
+        }
+        (Self::from_limbs(q), low_u64(rem))
     }
 
     /// Returns `true` if this count is `0`.
@@ -296,17 +354,20 @@ impl fmt::Display for Count {
         if self.is_zero() {
             return write!(f, "0");
         }
-        let ten = Self::from(10u64);
+        const CHUNK_BASE: u64 = 10_000_000_000_000_000_000; // 10^19 < 2^64
         let mut cur = self.clone();
-        let mut digits: Vec<u8> = Vec::new();
+        let mut chunks: Vec<u64> = Vec::new();
         while !cur.is_zero() {
-            let (q, r) = cur.div_rem_nonzero(&ten);
-            let d = u8::try_from(r.limbs.first().copied().unwrap_or(0)).unwrap_or(0);
-            digits.push(b'0'.saturating_add(d));
+            let (q, r) = cur.div_rem_u64(CHUNK_BASE);
+            chunks.push(r);
             cur = q;
         }
-        for &ch in digits.iter().rev() {
-            write!(f, "{}", char::from(ch))?;
+        let mut iter = chunks.iter().rev();
+        if let Some(&first) = iter.next() {
+            write!(f, "{first}")?;
+        }
+        for &chunk in iter {
+            write!(f, "{chunk:019}")?;
         }
         Ok(())
     }

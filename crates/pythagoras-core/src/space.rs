@@ -228,6 +228,11 @@ impl Space {
         Ok(())
     }
 
+    /// Returns `true` if a concrete symbol with `name` is declared in this space.
+    pub fn has_symbol(&self, name: &str) -> bool {
+        self.symbols.contains_key(name)
+    }
+
     /// Declare an operation with typed inputs, typed output, and display notation.
     pub fn add_op(
         &mut self,
@@ -350,6 +355,15 @@ impl Space {
         }
         for (vname, vkind) in &vars {
             validate_nonempty("Variable", vname)?;
+            if self.symbols.contains_key(vname) {
+                return Err(CoreError::new(
+                    ErrorCategory::AlreadyDeclared,
+                    format!(
+                        "Rule \"{name}\" variable \"{vname}\" cannot share a name with declared symbol \"{vname}\" in space \"{}\".",
+                        self.name
+                    ),
+                ));
+            }
             self.require_kind(vkind, &format!("Rule \"{name}\" variable \"{vname}\""))?;
         }
         let mut condition_kinds = Vec::with_capacity(conditions.len());

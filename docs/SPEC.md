@@ -58,7 +58,7 @@ Every proof is a finite sequence of numbered steps (`step 1`, `step 2`, ...) ins
 | `SameStructure(X, Y)` | Tree Inspection | Checks that `X` and `Y` share a kind and have the exact same tree structure |
 | `DifferentStructure(X, Y)` | Tree Inspection | Checks that `X` and `Y` share a kind and have different tree structures |
 | `Contradiction(eq, neq)` | Non-Contradiction | From `X = Y` and `X != Y` (or `Y != X`) establishes a contradiction |
-| `ProveDistinct(X, Y, steps)` | Proof by Contradiction | Optional: supposes `X = Y` (as step 1 of `steps`); if `steps` reaches a contradiction, establishes `X != Y` |
+| `ProveDistinct(X, Y, steps)` | Proof by Contradiction | Optional: supposes `X = Y` (referenced as step `0` inside `steps`); runs derived steps `1, 2, ...`, and if a contradiction is reached, establishes `X != Y` |
 
 Key boundaries enforced by Layer 0:
 - **Zero-Law Guarantee:** In any space with no declared equality rules, the only equalities that can be proved are identical ones (`X = X`). No operation is ever assumed to allow swapping (commutativity) or regrouping (associativity)—any rearrangement must follow from rules explicitly declared in the active `Space`.
@@ -105,9 +105,9 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
   - `0 ≤ remainder < step`.
   - Examples: `measure(47mm, 10mm)` → `4` steps, `7mm` leftover; `measure(-47mm, 10mm)` → `-5` steps, `3mm` leftover.
   - Refining every grain through a `GrainTable` keeps `steps` identical and scales `remainder` by the complete unit's multiplier (`cm -> mm` scales by `10`; `cm^2 -> mm^2` scales by `100`).
-- **`Ratio`** represents an exact **unreduced** pair `numerator / denominator` (`denominator > 0`) carrying top and bottom `Unit`s (for example `20/40`, `47/10`, `47/10 px/tick`):
-  - Matching top and bottom unit factors cancel (`mm / mm` becomes dimensionless), while common numeric factors are **never** silently divided out, preserving the exact unreduced denominator (`20/40` stays `20/40`).
-  - Under stored equality (`==`), ratios with different unreduced denominators—such as `8/6` and `16/12`, or `20/40` and `1/2`—are genuinely distinct; they only become identical after an explicit `simplify()` step (which returns `(reduced_ratio, dropped_factor)`). Proportional comparison (`same_proportion` and `compare_proportion`) checks `A × D` against `C × B` directly without altering either ratio.
+- **`Ratio`** represents an exact **unreduced** pair `numerator / denominator` (`denominator != 0`) carrying top and bottom `Unit`s (for example `20/40`, `47/10`, `47/10 px/tick`, `10/-5 px/tick`):
+  - Matching top and bottom unit factors cancel (`mm / mm` becomes dimensionless), while neither common numeric factors nor negative denominator signs are silently altered (`20/40` stays `20/40`; `10/-5` stays `10/-5`).
+  - Under stored equality (`==`), ratios with different unreduced denominators or signs—such as `8/6` and `16/12`, `20/40` and `1/2`, or `10/-5` and `-10/5`—are genuinely distinct; they only become identical after an explicit `simplify()` step (which reduces common numeric factors, normalizes negative denominators, and returns `(reduced_ratio, dropped_factor)`). Proportional comparison (`same_proportion` and `compare_proportion`) checks `A × D` against `C × B` directly (accounting for denominator sign) without altering either ratio.
 - **`repeat(times, initial, step_fn)`** runs a finite transition `times` steps, guaranteeing termination whenever `step_fn` terminates.
 
 ---
@@ -123,8 +123,8 @@ Layer 2 puts one clean, human-readable syntax over both Layer 0 (`pythagoras-cor
 - **Explicit grouping in zero-law spaces:** Unparenthesized chains of two infix operations (such as `A ★ B ★ C`) inside a `space` or `proof` are rejected cleanly so associativity is never assumed.
 
 ### 4.2 Statements & Commands
-- **`grains { ... }`:** Declares base grains (`base px`) and derived conversions (`1mm = 1000px`, `1cm = 10mm`). Once active in a file, grained literals resolve automatically through the table and undeclared unit typos (including `0mn`) fail immediately.
-- **Arithmetic & checks:** `let`, `show`, `+`, `-`, `*` (scaling / ratio product), `pair`, `/` (unreduced ratio), `measure ... by ...`, `simplify`, `direction`, `apply ... to ...`, bounded `repeat N times from ... with x -> ...`, and exact `check` assertions (`==`, `!=`, `same_proportion(...)`).
+- **`grains { ... }`:** Declares base grains (`base px`) and derived conversions (`1mm = 1000px`, `1cm = 10mm`). A file may declare at most one `grains { ... }` block, and it must appear before any arithmetic statements so every quantity resolves under the same unit table; undeclared unit typos (including `0mn`) fail immediately.
+- **Arithmetic & checks:** `let`, `show`, `+`, `-`, unary `+` / `-` (explicit upward/downward `Difference`s kept strictly separate from non-negative `Amount`s), `*` (scaling / ratio product), `pair`, `/` (unreduced ratio preserving denominator sign and zero-numerator units like `0px / 10tick`), `measure ... by ...`, `simplify`, `direction`, `apply ... to ...`, bounded `repeat N times from ... with x -> ...`, and exact `check` assertions (`==`, `!=`, `same_proportion(...)`).
 - **Spaces & readable/compact proofs:** `space "Name"` (with optional `starts with "Parent"` and built-in `"Grained Arithmetic"`), declaring `kind`, `symbols:` (`a, b, c : Kind`, one line per kind), `op` (`infix`, `prefix`, `call`), `rule` (unconditional or `if ... then ...`), and `distinct`. Opening `{` may sit inline or on its own aligned line.
   - Every proof opens with machine-checked goal(s): `prove (<goal>) [and (<goal>) ...] in "<Space>" [for (...)]`, and closes with an explicit `Conclusion:` citing which line established each goal (`Conclusion: (<goal>) from line <n>` or compact `Conclusion: from <n>`).
   - Steps support both **expanded** (`<n>. <claim>  by <reason>`, with natural prepositions like `by flip on line 1`, `by chain on (assumption, line 2)`, `by conflict on lines 4, 5`, `because of line 3`) and **compact** (`<n>. by <reason>`) forms.
