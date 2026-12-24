@@ -390,16 +390,16 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
     let mut session = Session::new().unwrap();
     assert_eq!(session.eval_input("3a + 4a").unwrap(), vec!["= 7a"]);
     assert_eq!(
-        session.eval_input("define eps as eps^2 = 0").unwrap(),
-        vec!["defined eps with eps^2 = 0"]
+        session.eval_input("define dx as dx^2 = 0").unwrap(),
+        vec!["defined dx with dx^2 = 0"]
     );
     assert_eq!(
         session.eval_input("define f(x) = x * x").unwrap(),
         vec!["defined f(x)"]
     );
     assert_eq!(
-        session.eval_input("f(4 + eps)").unwrap(),
-        vec!["= 16 + 8*eps"]
+        session.eval_input("f(4 + dx)").unwrap(),
+        vec!["= 16 + 8*dx"]
     );
     assert_eq!(
         session.eval_input("f(5) - f(4)").unwrap(),

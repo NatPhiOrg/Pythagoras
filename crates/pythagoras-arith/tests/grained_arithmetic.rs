@@ -579,20 +579,20 @@ fn finite_2d_algebraic_extensions_cover_complex_dual_and_pell_operators() {
     .unwrap();
     assert_eq!(unreduced_half, reduced_half);
 
-    // k = 0: 1-step tangent / formal derivative operator
-    let four_plus_eps = AlgebraicExt::new(
-        "eps",
+    // k = 0: algebraic calculus without limits (dx^2 = 0)
+    let four_plus_dx = AlgebraicExt::new(
+        "dx",
         0i64,
         Ratio::new(4i64, 1i64).unwrap(),
         Ratio::new(1i64, 1i64).unwrap(),
     )
     .unwrap();
-    assert_eq!(four_plus_eps.to_string(), "4 + eps");
-    let squared = four_plus_eps.mul(&four_plus_eps).unwrap();
-    assert_eq!(squared.to_string(), "16 + 8*eps");
-    // Dividing by pure nilpotent (0 + 3*eps) fails with NonInvertible (distinct from DivisionByZero).
+    assert_eq!(four_plus_dx.to_string(), "4 + dx");
+    let squared = four_plus_dx.mul(&four_plus_dx).unwrap();
+    assert_eq!(squared.to_string(), "16 + 8*dx");
+    // Dividing by non-zero 3*dx fails with NonInvertible (distinct from DivisionByZero).
     let zero_det = AlgebraicExt::new(
-        "eps",
+        "dx",
         0i64,
         Ratio::new(0i64, 1i64).unwrap(),
         Ratio::new(3i64, 1i64).unwrap(),
@@ -603,7 +603,7 @@ fn finite_2d_algebraic_extensions_cover_complex_dual_and_pell_operators() {
         ArithErrorCategory::NonInvertible
     );
     let true_zero = AlgebraicExt::new(
-        "eps",
+        "dx",
         0i64,
         Ratio::new(0i64, 1i64).unwrap(),
         Ratio::new(0i64, 1i64).unwrap(),

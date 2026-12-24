@@ -142,9 +142,9 @@ fn run_repl() -> ExitCode {
                 println!("Examples:");
                 println!("  3a + 4a                          # grained addition");
                 println!("  4a - 5a                          # directed difference");
-                println!("  define eps as eps^2 = 0          # exact dual / derivative operator");
+                println!("  define dx as dx^2 = 0            # algebraic calculus without limits");
                 println!("  define f(x) = x * x              # pure function");
-                println!("  f(4 + eps)                       # formal derivative: 16 + 8*eps");
+                println!("  f(4 + dx)                        # exact derivative: 16 + 8*dx");
                 println!("  [1px, 2px] + [3px, 4px]          # finite 0-based lists");
                 println!("  quit                             # exit session");
                 continue;

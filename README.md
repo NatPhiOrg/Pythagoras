@@ -1,13 +1,23 @@
 # The Pythagoras Project
 
-The Pythagoras Project is an attempt to build mathematics on discrete, algebraic foundations without the use of the continuum, infinite decimals, or floating-point approximations.
+The Pythagoras Project builds mathematics on discrete, algebraic foundations—using only exact whole numbers, exact ratios of integers, explicit units, and finite algebra, with no continuum, no infinite decimals, and no floating-point approximations.
 
-It does not quite fit into existing foundational frameworks. It is not Peano Arithmetic or Primitive Recursive Arithmetic (PRA): we reject unary successor games (`0, S(0), S(S(0))`), we do not treat quantities as bare dimensionless tallies, and we do not bake associativity or commutativity into the bottom of the universe. Instead, we put **general zero-law discrete algebra** at the floor and **demand explicit units (grains)** for every measured quantity.
+Information is carefully tracked to preserve all distinctions and assumptions at the most general level—users intentionally specify what operations and laws are permitted (for example, when units can be dropped or when a distinction can be collapsed).
 
-The architecture builds upward in clean steps:
+It does not fit into standard foundational frameworks. It is not Peano Arithmetic or Primitive Recursive Arithmetic (PRA): we reject unary successor games (`0, S(0), S(S(0))`), we do not treat measured quantities as bare dimensionless tallies, and we do not bake associativity or commutativity into the bottom of the universe. Instead, we put **general zero-law discrete algebra** at the floor and **demand explicit units (grains)** for every measured quantity.
 
-- From **simple logical laws** and **zero-law expressions**, we establish the most general form of algebra—into which specific algebraic relationships can be explicitly declared (or omitted).
-- From **simple, unambiguous operational primitives**, we build up exact arithmetic, measurement, ratios, algebraic extensions, and fast bare-metal computation.
+---
+
+## The Mathematical Scope of Grained Integers and Algebra
+
+- **Precision and exactness:** Every whole number, directed difference, measurement, and ratio is kept exact to arbitrary size—zero rounding error, zero floating-point drift, and zero silent truncation.
+- **Integer-based geometry:** The traditional view is that geometry requires irrational numbers, continuous space, and trigonometry. Pythagoras shows otherwise: working directly with squared areas (quadrance, `px^2`) and area ratios (spread, `px^2/px^2`) solves triangles and discrete grids using only exact integers and ratios.
+- **Precise meaning for `√2` and `i`:** One algebraic rule (`t^2 = k`) on exact pairs of integer ratios `a + b * t` gives both without infinite decimals or a continuum:
+  - **`t^2 = 2` (exact `√2`):** Captures every algebraic relation involving `√2`—such as `(3 + 2*t) * (3 - 2*t) = 1`—purely in exact integer ratios.
+  - **`i^2 = -1` (exact complex arithmetic):** On a 2D grid, turning a point 90° maps `(1, 0) → (0, 1) → (-1, 0)`, so two quarter-turns flip the sign (`i^2 = -1`). Multiplying by `a + b*i` applies the exact discrete turn-and-scale matrix `[[a, -b], [b, a]]` with zero trigonometry and zero rounding error.
+- **Algebraic calculus without limits:** Under the same paired-number rule with `dx^2 = 0`, evaluating any polynomial or rational formula `f(x)` at `x + dx` produces `f(x) + f'(x) * dx` in a single finite calculation—with zero limits, zero `h → 0`, and total precision (sum, product, quotient, and chain rules follow automatically). For `f(x) = x * x` at `4`, `(4 + dx) * (4 + dx) = 16 + 8*dx` gives the exact algebraic derivative `8`, kept clearly distinct from the actual single-grain step `5^2 - 4^2 = +9`.
+- **Units and ratios that never silently collapse:** Every quantity keeps its grain (even at zero: `4a - 4a = 0a`, `0px + 0tick = 0px + 0tick`), and ratios keep both their numeric denominators and their units (`20mm / 40mm` stays `20/40 mm/mm`; `(47px / 10tick) * 10tick` stays `470/10 px·tick/tick`) until you explicitly choose to reduce or cancel them (`cancel 10tick in raw`, `simplify r`).
+- **Machine-checked zero-law proofs:** Declare any algebraic space—non-commutative, non-associative, or ordinary arithmetic—and check proofs step by step in both terse machine form and expanded plain English (`ptg expand`).
 
 ---
 
@@ -38,16 +48,14 @@ Keeping the floor free of hidden assumptions makes three everyday ideas easy to 
 
 Sitting directly above the zero-law floor is our **practical default algebraic space** for counting and measurement. Its laws are **declared explicitly**—which means any other space remains free to opt out of them.
 
-### 1. Grained Quantities & Base Resolution
-Finite discrete quantity is fundamental, and every measured quantity is paired with an explicit indivisible unit, called a **grain** (`a`, `px`, `mm`, `tick`; pure repetition counts use the bare unit `1`).
-- **Base-unit rule:** Any convertible units within the same family resolve down to their finest shared base grain—the highest-resolution count.
-- *Example:* If `1mm := 1,000px` and `1cm := 10,000px`, then `1cm` and `10mm` are literally the exact same base quantity (`10,000px`). Thus `1cm = 10mm` holds cleanly, and substitution can never force `1 = 10`.
+### 1. Grained Quantities
+Finite discrete quantity is fundamental, and every measured quantity carries an explicit indivisible unit, called a **grain** (`a`, `px`, `mm`, `tick`; pure repetition counts use the bare unit `1`). Even zero keeps its grain (`0px` stays `0px`, `0px + 0tick` stays `0px + 0tick`, and bare `0` stays dimensionless `0`). Convertible units within the same family resolve down to their finest shared base grain.
 
 ### 2. Combination (`+`)
 Declared explicitly for amounts (associative, commutative, with cancellation):
-- **Same grain combines directly:** `3a + 4a = 7a`.
-- **Different grains stay distinct:** `1a + 1b = 1a + 1b`. They never silently collapse into `2` unless you declare an explicit conversion or combining rule.
-- **Why independent grains cannot collapse into one bare number:** No encoding into a single bare counter (whole, signed, or rational) can preserve both distinctness and ordinary addition across two independent grains `a` and `b`. If `1a` maps to `m` and `1b` maps to `n`, then preserving addition forces `na` and `mb` to both map to `mn` (for example, if `1 apple → 3` and `1 orange → 5`, then `5 apples` and `3 oranges` both collide at `15`). Encoding both into a single number without collisions requires abandoning ordinary addition; keeping grains first-class preserves both identity and combination directly.
+- **Same grain combines directly:** `3a + 4a = 7a`, `0px + 5px = 5px`.
+- **Different grains stay distinct:** `1a + 1b = 1a + 1b`, `0px + 5tick = 0px + 5tick`. They never silently collapse into `2` or drop a unit unless you declare an explicit conversion or combining rule.
+- **Why independent grains cannot collapse into one bare number:** No encoding into a single bare counter (whole, signed, or rational) can preserve both distinctness and ordinary addition across two independent grains `a` and `b`. If `1a` maps to `m` and `1b` maps to `n`, then preserving addition forces `na` and `mb` to both map to `mn` (for example, if `1 apple → 3` and `1 orange → 5`, then `5 apples` and `3 oranges` both collide at `15`). Keeping grains first-class preserves both identity and combination directly.
 - Because `+` lives in this declared space rather than the zero-law floor, other spaces can freely define non-commutative, non-associative, or idempotent operations (`x ⊕ x = x`) without ever colliding with count cancellation.
 
 ### 3. Difference (`-`)
@@ -56,29 +64,28 @@ We use standard subtraction notation (`A - B`), defined strictly as **directed d
 - *Example (different grains):* `1b - 1a = -1a + 1b` (a per-grain directed difference: down `1a`, up `1b`).
 - **Why this is cleaner than ordinary subtraction:** Standard arithmetic lumps **amounts** (`5px`), **differences** (`-1px`), and **direction** (`less / equal / greater`) into one muddled number type. Defining `-` as a **directed difference** keeps non-negative **amounts** cleanly separate from signed **differences**, and gives three-way **direction** (`down / same / up`) automatically in the same operation.
 
-### 4. Bounded Repetition, Pairing & Exact Measurement
+### 4. Multiplication (`*`), Exact Measurement, Ratios & Bounded Repetition
 Every calculation is finite and guaranteed to terminate when each step terminates:
-- **Bounded Repetition (Scaling):** Runs a rule a finite **repeat count** of times (a pure dimensionless count, or an explicit step count from `measure`).
-  - *Example:* Repeating `4px` three times gives `3 × 4px = 12px` (same unit).
-- **Pairing (Product Grains):** Pairs every unit of one dimension with every unit of another.
-  - *Example:* Pairing `3px` along one side with `4px` along the other gives `12px²` (area).
-- **Exact Measurement (Euclidean Division):** Measuring a total `X` by a nonempty step `D` asks how many whole copies of `D` stay underneath `X`, plus the leftover **difference** `R` (`0 ≤ R < D`).
-  - *Example:* `47mm` measured by `10mm` gives `4` steps with `+7mm` leftover; `-47mm` by `10mm` gives `-5` steps underneath with `+3mm` leftover.
+- **Multiplication (`*`):** Multiplies counts and combines units. Multiplying by a bare count scales within the same unit (`3 * 4px = 12px`); multiplying two grained quantities forms a compound unit (`3px * 4px = 12px^2`, `(-3px) * (-3px) = +9px^2`).
+- **Bounded Repetition (`repeat`):** Runs a finite step rule an exact whole number of times (`repeat 5 times from 0mm with x -> x + 10mm`).
+- **Exact Measurement (`measure` — Euclidean Division):** Measuring a single-grain total `X` by a positive same-grain step `D` asks how many whole copies of `D` stay underneath `X`, plus the non-negative leftover `R` (`0 ≤ R < D`).
+  - *Example:* `47mm` measured by `10mm` gives `4` steps with `7mm` leftover; `-47mm` by `10mm` gives `-5` steps underneath with `3mm` leftover.
   - *Resolution invariance:* Refining every grain into `k` finer grains scales the remainder cleanly while keeping the step count identical (`47cm` by `10cm` → `4` steps, `7cm`; `470mm` by `100mm` → `4` steps, `70mm`).
-- **Exact Ratios:** Un-evaluated measurement pairs `(a, b)` with `b > 0` give exact rational ratios (`47/10`, `1/2`) without infinite decimals.
+- **Exact Ratios & Explicit Cancellation (`/`, `cancel`, `simplify`):** Ratios `(a / b)` with `b ≠ 0` preserve their unreduced numeric denominators, denominator signs, and top/bottom units (`20/40 mm/mm`, `47/10 px/tick`, `10/-5 px/tick`). Neither numeric factors nor matching units are ever silently cancelled:
+  - Use **`cancel <amount> in <ratio>`** to explicitly cancel a chosen unit (`cancel 1tick in raw`), a partial numeric factor (`cancel 10 in (20 / 40)` → `2/4`), both (`cancel 10tick in raw`), or matching units into a bare ratio (`cancel 1mm in (20mm / 40mm)` → `20/40`).
+  - Use **`simplify r`** for full numeric reduction to lowest terms (with positive denominator, leaving units untouched).
 
 ---
 
-## General Algebra & Exact Extensions (Above the Floor)
+## Repository Structure
 
-Because the floor assumes zero extra laws, you can declare whatever algebraic structures fit the problem—without forcing everything into ordinary arithmetic:
+- [`crates/pythagoras-core`](crates/pythagoras-core) — **Layer 0:** Zero-law expression trees, spaces, logical proof checker, and verified proof records.
+- [`crates/pythagoras-arith`](crates/pythagoras-arith) — **Layer 1:** Width-free exact integers, typed grained `Amount` & `Difference`, `GrainTable`, Euclidean `measure`, unreduced `Ratio` with explicit `cancel`/`simplify`, `AlgebraicExt`, and bounded `repeat`.
+- [`crates/pythagoras-lang`](crates/pythagoras-lang) — **Layer 2:** The `.ptg` language, `ptg` CLI (`repl`, `run`, `check`, `expand`, `compact`), pure functions, 0-based lists, and proof formatter.
+- [`examples/`](examples) — Six runnable `.ptg` examples covering arithmetic, rational geometry, `√2`/`i`/calculus, cellular automata, and zero-law proofs.
+- [`docs/SPEC.md`](docs/SPEC.md) — Full language, arithmetic, and proof-checker specification (with detailed technical rules at the bottom).
 
-- **Non-commutative structures:** 3D rotations, matrices, state paths, and geometric algebra (`e₁ · e₂ = -e₂ · e₁`).
-- **Non-associative structures:** 3D cross products, Lie algebras, and discrete trees.
-- **Algebraic extensions** *(distinct from physical measurement grains)*: Using pairs `(a, b)` with a formal symbol `t` obeying `t² = k` constructs three exact systems under one rule:
-  - `t² = -1` → exact complex arithmetic (Gaussian rationals),
-  - `t² = 2` → exact arithmetic with `√2` (no infinite decimals),
-  - `t² = 0` → dual numbers and **exact formal derivatives** of algebraic formulas *(cleanly distinguished from discrete grain steps: for `f(x) = x²` at `4`, the formal derivative is `8`, while the actual single-grain step `5² - 4²` is `9`)*.
+---
 
 **Computation & Verification:** Checking any finite proof against declared laws is always finite and decidable, while each computational domain (grained counts, exact rationals, polynomials, finite fields, packed matrices) pairs its algebraic definition with a fast, terminating, bit-exact execution algorithm on real hardware.
 

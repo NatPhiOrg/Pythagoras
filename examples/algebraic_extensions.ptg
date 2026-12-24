@@ -3,21 +3,21 @@
 # `define t as t^2 = k` constructs the exact finite 2D operator algebra
 # isomorphic to the 2x2 matrix [[a, k*b], [b, a]] — zero continuum, zero floats:
 #   - i^2 = -1   -> 90-degree quarter-turn (exact complex arithmetic)
-#   - eps^2 = 0  -> 1-step tangent / shear operator (exact formal derivatives)
-#   - t^2 = 2    -> finite scaling-swap operator (Pell lattice a^2 - 2*b^2)
+#   - dx^2 = 0   -> algebraic calculus without limits (exact derivatives)
+#   - t^2 = 2    -> exact √2 algebra (Pell lattice a^2 - 2*b^2)
 
-# 1. Exact complex arithmetic (quarter-turn operator i^2 = -1)
+# 1. Exact complex arithmetic (90-degree quarter-turn i^2 = -1)
 define i as i^2 = -1
 let z = (3 + 2 * i) * (1 - 4 * i)
 let q = (3 + 2 * i) / (1 + i)
 
-# 2. Exact formal derivative vs. actual 1-grain discrete step (eps^2 = 0)
-define eps as eps^2 = 0
+# 2. Algebraic calculus without limits vs. actual 1-grain discrete step (dx^2 = 0)
+define dx as dx^2 = 0
 define f(x) = x * x
 
-let formal = f(4 + eps)             # = 16 + 8*eps
-let formal_slope = eps of formal    # = 8  (exact Ratio: formal algebraic derivative)
-let grain_step = f(5) - f(4)        # = +9 (exact Difference: change across 1 whole grain)
+let formal = f(4 + dx)              # = 16 + 8*dx
+let formal_slope = dx of formal     # = 8/1 (exact algebraic derivative)
+let grain_step = f(5) - f(4)        # = +9  (exact Difference: change across 1 whole grain)
 
 # 3. Finite t^2 = 2 operator (Pell's equation: (3 + 2*t) * (3 - 2*t) = 9 - 8 = 1)
 define t as t^2 = 2

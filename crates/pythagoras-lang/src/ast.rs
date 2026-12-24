@@ -48,7 +48,7 @@ pub enum Stmt {
     DefineExt {
         /// 1-based source line.
         line: usize,
-        /// Declared generator symbol name (e.g. `"i"`, `"eps"`, `"t"`).
+        /// Declared generator symbol name (e.g. `"i"`, `"dx"`, `"t"`).
         symbol: String,
         /// Signed integer `k` in `symbol^2 = k` (stored as text, e.g. `"-1"`, `"0"`, `"2"`).
         square_law: String,

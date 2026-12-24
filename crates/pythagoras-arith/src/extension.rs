@@ -94,7 +94,7 @@ impl AlgebraicExt {
         )
     }
 
-    /// The declared symbol name (for example `"i"`, `"eps"`, `"t"`).
+    /// The declared symbol name (for example `"i"`, `"dx"`, `"t"`).
     pub fn symbol(&self) -> &str {
         &self.symbol
     }
@@ -167,8 +167,8 @@ impl AlgebraicExt {
     ///
     /// Fails cleanly with [`ArithErrorCategory::DivisionByZero`] when `other` is zero
     /// (`0 + 0*t`), and with [`ArithErrorCategory::NonInvertible`] when `other` is
-    /// non-zero yet has zero determinant `c^2 - k*d^2` (for example `3*eps` when
-    /// `eps^2 = 0`, or `1 + t` when `t^2 = 1`).
+    /// non-zero yet has zero determinant `c^2 - k*d^2` (for example `3*dx` when
+    /// `dx^2 = 0`, or `1 + t` when `t^2 = 1`).
     pub fn divide(&self, other: &Self) -> ArithResult<Self> {
         self.require_compatible(other, "divide")?;
         let det = other.determinant()?;

@@ -12,7 +12,7 @@ This specification defines the exact, implementation-independent rules of **The 
 1. **Integers, ratios of integers, and exact algebra.** Every calculation is built strictly from exact whole numbers, exact ratios of integers, explicit units, and finite algebraic rules. No floating-point numbers (like `f32` or `f64`) or decimal approximations exist anywhere in the language, verifier, or compute engine.
 2. **Zero hidden laws.** At Layer 0, neither associativity nor commutativity is assumed. Every algebraic law must be explicitly declared inside a `Space`.
 3. **Preserve distinctions—never silently collapse them.** Every measured quantity keeps its grain (even at zero), and every ratio keeps both its numeric denominator and its units until you explicitly choose to cancel or simplify them.
-4. **Human-friendly expressions.** Every keyword, proof step, display form, and error message uses plain English rather than cryptic academic or compiler abbreviations.
+4. **Human-friendly expressions.** Every keyword, proof step, display form, and error message uses plain English rather than academic terms or compiler abbreviations.
 
 ---
 
@@ -85,7 +85,7 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
 
 ### 3.2 Grains, Units & Base-Unit Resolution
 - A **`Unit`** pairs base grain names with positive whole-number exponents (`px`, `px^2`, `px·tick`, or the bare dimensionless unit `1`).
-- A **`GrainTable`** optionally declares convertible unit families (for example `1mm := 1,000px`, `1cm := 10mm`). Convertible units always resolve down to their finest shared base grain (`1cm` and `10mm` both resolve to `10,000px`; `1cm^2` resolves to `100,000,000px^2`). Zero factors, cyclic definitions, and undeclared unit names (such as typos like `"mn"` instead of `"mm"`) are rejected cleanly.
+- A **`GrainTable`** optionally declares convertible unit families (for example `1mm := 1,000px`, `1cm := 10mm`). Convertible units always resolve down to their finest shared base grain—the highest-resolution count (`1cm` and `10mm` both resolve to `10,000px`, so `1cm = 10mm` holds cleanly and substitution can never force `1 = 10`; `1cm^2` resolves to `100,000,000px^2`). Zero factors, cyclic definitions, and undeclared unit names (such as typos like `"mn"` instead of `"mm"`) are rejected cleanly.
 
 ### 3.3 Amount, Difference & Direction
 - **`Direction`** is the three-way outcome `Down`, `Same`, or `Up`.
@@ -126,16 +126,16 @@ Pythagoras keeps every numeric factor and every unit intact by default. When you
 If you want pure bare numbers without tracking units in the first place, simply write bare numbers (`20 / 40`, `16 / 25`). For full numeric reduction to lowest terms (with positive denominator, never touching units), use **`simplify r`** (`Ratio::simplify`, which returns both the reduced ratio and the dropped factor).
 
 ### 3.6 Exact Paired-Number Systems (for √2, `i`, and Algebraic Calculus): `AlgebraicExt`
-Values like `√2`, `i`, and derivatives (`eps`) do not need infinite decimals, limits, or a continuum—they are completely explained by exact integer ratios and one algebraic rule.
+Values like `√2`, `i`, and derivatives (`dx`) do not need infinite decimals, limits, or a continuum—they are completely explained by exact integer ratios and one algebraic rule.
 
 In geometry, working directly with squared areas (quadrance, `px^2`) and area ratios (spread, `px^2/px^2`) solves triangles and grids without ever taking a square root. When an equation works directly with `√2`, `i`, or derivatives, **`AlgebraicExt`** stores every value as an exact **pair of ratios** `a + b * t` and applies one rule during multiplication: wherever `t^2` appears, replace it with the chosen integer `k`.
 
 One simple rule (`define t as t^2 = k`) builds three exact systems purely from integers, ratios, and algebra:
 - **`t^2 = 2` (exact `√2`):** Captures every algebraic relation involving `√2` using only integer ratios—for example `(3 + 2*t) * (3 - 2*t) = 1` and `(3*t) * (3*t) = 18`—with zero infinite decimals.
 - **`i^2 = -1` (exact complex arithmetic):** On a 2D grid, turning a point a quarter-turn (90°) maps `(1, 0) → (0, 1)` and `(0, 1) → (-1, 0)`, so two quarter-turns flip the sign—which is literally `i^2 = -1`. In 2×2 matrix form, multiplying by `a + b*i` applies the exact discrete turn-and-scale matrix `[[a, -b], [b, a]]` to `(x, y)` with zero trigonometry and zero rounding error.
-- **`eps^2 = 0` (algebraic calculus without limits):** For any polynomial or rational formula `f(x)`, evaluating `f(x + eps)` produces `f(x) + f'(x) * eps` in a single finite calculation with zero limits, zero `h → 0`, and total precision (automatically obeying the sum, product, quotient, and chain rules). For example, plugging `4 + eps` into `x * x` yields `16 + 8*eps`, giving the exact derivative `8` while keeping it distinct from the actual single-grain step `5^2 - 4^2 = +9`.
+- **`dx^2 = 0` (algebraic calculus without limits):** For any polynomial or rational formula `f(x)`, evaluating `f(x + dx)` produces `f(x) + f'(x) * dx` in a single finite calculation with zero limits, zero `h → 0`, and total precision (automatically obeying the sum, product, quotient, and chain rules). For example, plugging `4 + dx` into `x * x` yields `16 + 8*dx`, giving the exact derivative `8` while keeping it distinct from the actual single-grain step `5^2 - 4^2 = +9`.
 
-These symbolic pairs stay strictly separate from measurement grains (`px`, `mm`, `tick`), and keep their ratio components reduced to lowest terms so repeated multiplications never blow up denominators. Dividing by a non-zero element whose determinant `c^2 - k * d^2` is zero (such as `3*eps` when `eps^2 = 0`) is rejected cleanly as non-invertible.
+These symbolic pairs stay strictly separate from measurement grains (`px`, `mm`, `tick`), and keep their ratio components reduced to lowest terms so repeated multiplications never blow up denominators. Dividing by a non-zero element whose determinant `c^2 - k * d^2` is zero (such as `3*dx` when `dx^2 = 0`) is rejected cleanly as non-invertible.
 
 ---
 
@@ -153,7 +153,7 @@ Layer 2 puts one clean, human-readable syntax over both Layer 0 (`pythagoras-cor
 - **`grains { ... }`:** Declares base grains (`base px`) and derived conversions (`1mm = 1000px`, `1cm = 10mm`). A file may declare at most one `grains { ... }` block, and it must appear before any `define`, `let`, `show`, or `check` statements so every quantity resolves under the same unit table; undeclared unit typos (including `0mn`) fail immediately.
 - **Pure functions & algebraic extensions (`define`):**
   - `define f(x, y) = ...` (or multi-step `define f(x, y) { let ...; expr }`): strictly pure, non-recursive functions statically checked at definition time for free names, arity, acyclicity, and declared grains. File-level `let` bindings are immutable so functions never change meaning later in a file.
-  - `define t as t^2 = k`: declares a paired-number rule (`i^2 = -1`, `eps^2 = 0`, `t^2 = 2`) kept strictly separate from measurement grains, with exact components read by name (`base of z`, `eps of formal`, `i of z`).
+  - `define t as t^2 = k`: declares a paired-number rule (`i^2 = -1`, `dx^2 = 0`, `t^2 = 2`) kept strictly separate from measurement grains, with exact components read by name (`base of z`, `dx of formal`, `i of z`).
 - **Arithmetic, comparisons, conditionals & 0-based lists:**
   - `let`, `show`, `+`, `-`, unary `+` / `-` (explicit upward/downward `Difference`s kept strictly separate from non-negative `Amount`s), `*`, `/`, `measure ... by ...`, `simplify`, `cancel <amount> in <ratio>`, `direction`, `apply ... to ...`, bounded `repeat N times from ... with x -> ...`.
   - Pure conditionals `if <cond> then <a> else <b>` and exact `check` assertions share one condition grammar supporting `==`, `!=`, `<`, `<=`, `>`, `>=`, and `same_proportion(...)`. All comparisons require matching value kinds (preventing silent cross-type traps like `i * i != -1`).
@@ -167,5 +167,57 @@ Layer 2 puts one clean, human-readable syntax over both Layer 0 (`pythagoras-cor
   - `ptg` / `ptg repl` — starts an interactive discrete math & proof session for The Pythagoras Project.
   - `ptg run <file.ptg>` — runs calculations, checks assertions, and prints verified proofs.
   - `ptg check <file.ptg>` — verifies syntax, assertions, and proofs cleanly.
-  - `ptg expand <file.ptg>` — verifies and expands both regular arithmetic (inline evaluated values, unit conversions, simplify factors, and `repeat` step traces) and proofs (aligned two-column claims, `Conclusion:` lines, and an automatic `# Terms & Rules Used` glossary).
+  - `ptg expand <file.ptg>` — verifies and expands both regular arithmetic (inline evaluated values, unit conversions, simplify/cancel notes, and `repeat` step traces) and proofs (aligned two-column claims, `Conclusion:` lines, and an automatic `# Terms & Rules Used` glossary).
   - `ptg compact <file.ptg>` — verifies and compresses code and proofs into terse machine-compact `.ptg`.
+
+---
+
+## 5. Technical Reference (Technical Details)
+
+This section records the exact runtime value kinds, operator precedence, scoping rules, proof-record guarantees, and resource limits enforced by the parser, evaluator, and formatter.
+
+### 5.1 Runtime Value Kinds & Strict Comparison Rules
+Every arithmetic expression in `.ptg` evaluates to one of seven distinct runtime kinds, each with a visually distinct printed form:
+
+| Kind | Examples (Printed Form) | Notes |
+|---|---|---|
+| `Amount` | `0`, `0px`, `7a`, `1a + 1b`, `0px + 0tick` | Non-negative multi-grain quantity; every zero keeps its grain. |
+| `Difference` | `0`, `0px`, `+1a`, `-1a`, `-1a + 1b` | Signed directed change; kept strictly separate from `Amount`. |
+| `Direction` | `down`, `same`, `up`, `incomparable` | Three-way outcome from `direction <expr>`. |
+| `Measurement` | `4 step(s) of (10mm) with (7mm) leftover` | Euclidean division result (`steps of` → `Difference`; `remainder of` → `Amount`). |
+| `Ratio` | `20/40`, `8/1`, `47/1 px`, `47/10 px/tick`, `16/25 px^2/px^2` | Unreduced `numerator / denominator` (`denominator != 0`); units never cancel silently. |
+| `Extension` | `11 - 10*i`, `16 + 8*dx`, `1 + 0*t` | Canonicalized pair `a + b * t` obeying `t^2 = k`; `base of` and `<sym> of` always return `Ratio`. |
+| `List` | `[1px, 2px, 3px]`, `[]` | Finite 0-based ordered list, shared via `Rc<Vec<Value>>` for O(1) indexing. |
+
+**Comparison discipline:**
+- `==` and `!=` require **matching value kinds** on both sides (comparing an `Extension` with a bare `Amount` or `Difference`, or a `Ratio` with an `Amount`, is an explicit error rather than silently returning `false`/`true`).
+- `<`, `<=`, `>`, `>=` require matching kinds (`Amount` vs. `Amount`, `Difference` vs. `Difference`, or `Ratio` vs. `Ratio` with matching units). Ordering incomparable grains (including `0px < 0tick`) fails cleanly.
+- `same_proportion(a, b)` requires two `Ratio`s with matching units and works in both `check` and `if`.
+- `Amount` and `Difference` never mix silently in `+`, `-`, or `*`, except scaling a `Difference` by a bare non-negative `Amount` (`3 * (-4px) = -12px`). To combine a signed change with an amount, use `apply <diff> to <amount>` or unary `+` (`(+4px) + (-1px)`).
+
+### 5.2 Arithmetic Operator Precedence & AST Preservation
+From lowest to highest precedence in `.ptg` arithmetic expressions:
+
+| Level | Forms | Associativity / Grouping |
+|---|---|---|
+| 0 (lowest) | `if ... then ... else ...`, `measure ... by ...`, `apply ... to ...`, `cancel ... in ...`, `repeat ...`, `map ...`, `zip ...` | Prefix keyword forms; parenthesized whenever nested inside higher-precedence operators. |
+| 1 | `a to b` (inclusive range) | Non-associative. |
+| 2 | `+`, `-` | Left-associative; formatter always parenthesizes right children at level 2 (preserving exact unreduced ratio grouping like `1/2 + (1/2 + 1/3)`). |
+| 3 | `*`, `/` | Left-associative; formatter always parenthesizes right children at level 3 (preserving exact grouping like `2px * (3px / 4tick)`). |
+| 4 | unary `+`, unary `-`, `simplify`, `direction`, `<prop> of <expr>` | Right-associative prefix forms. |
+| 5 (highest) | literals (`47`, `3px`), variables, `f(...)`, `[ ... ]`, `v[i]`, `( ... )` | Atomic & postfix indexing. |
+
+### 5.3 Scoping, Immutability, Static Checks & Proof Records
+- **Lexical scoping:** Function calls run in a fresh local frame (`globals` + `locals` stack); caller parameters, local `let`s, and `map`/`zip`/`repeat` loop variables never leak into callees.
+- **Immutability in `.ptg` files:** Top-level `let`, local `let`, `define` functions, and `define ... as ...` extensions cannot be rebound in `.ptg` files (only the interactive `ptg` session permits redefining `let` and `define`).
+- **Disjoint namespaces:** Algebraic extension generators are tracked in a dedicated registry strictly separate from `grains { ... }` units and `let` bindings; writing a glued literal like `2i` when `i` is a declared generator is rejected with a direct hint (`2 * i`), while binding `let z = 1 + i` never collides with a measurement grain `2z`.
+- **Static `define` validation:** Every `define f(...)` body is validated at definition time for free variables, defined callees, argument arity, acyclicity (rejecting unused self-recursion), and declared grains—even if `f` is never called.
+- **Reserved words & string escapes:** Keywords (`grains`, `base`, `let`, `define`, `as`, `show`, `check`, `same_proportion`, `space`, `prove`, `if`, `then`, `else`, `measure`, `by`, `apply`, `to`, `cancel`, `in`, `repeat`, `times`, `from`, `with`, `map`, `zip`, `simplify`, `direction`, `of`) are rejected in all binding positions. Quoted strings support `\\` and `\"` escapes and round-trip identically through `expand` and `compact`.
+- **Proof records:** Inside `by contradiction` (`ProveDistinct`), the Layer 0 verifier tracks assumption dependency per sub-step and flags assumption-independent contradictions (`has_independent_conflict`) as space-level conflicts. `RunReport` stores `CheckedProof { proof, cited_steps }` with `cited_facts()` so programmatic callers always read the exact conclusion(s) cited by `Conclusion:`. Word-like prefix operators render as `neg(a)` (never joining into `nega`), and `distinct` space declarations reject `=` conclusions.
+
+### 5.4 Explicit Resource Limits
+To ensure every run terminates cleanly with a plain-English error instead of hanging or overflowing the stack:
+- **Expression tree depth (`MAX_EXPR_DEPTH`):** `256` nested or chained binary operations per expression.
+- **Range length (`MAX_LIST_LEN`):** `100,000` elements in a single `a to b` range.
+- **Single `repeat` count (`MAX_REPEAT_STEPS`):** `1,000,000` iterations.
+- **Total arithmetic evaluation steps (`MAX_EVAL_STEPS`):** `2,000,000` steps per file (or per interactive REPL turn).
