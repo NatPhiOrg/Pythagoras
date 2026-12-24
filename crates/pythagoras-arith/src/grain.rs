@@ -26,7 +26,10 @@ pub(crate) fn validate_grain_name(name: &str) -> ArithResult<()> {
             format!("Grain name \"{name}\" must start with a letter."),
         ));
     }
-    if !bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-') {
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+    {
         return Err(ArithError::new(
             ArithErrorCategory::InvalidInput,
             format!(
@@ -47,7 +50,9 @@ pub struct Unit {
 impl Unit {
     /// The bare dimensionless unit `1`.
     pub fn bare() -> Self {
-        Self { factors: BTreeMap::new() }
+        Self {
+            factors: BTreeMap::new(),
+        }
     }
 
     /// A single indivisible grain (for example `Unit::of("px")`).
@@ -162,7 +167,9 @@ pub struct GrainTable {
 impl GrainTable {
     /// Create an empty unit table.
     pub fn new() -> Self {
-        Self { defs: BTreeMap::new() }
+        Self {
+            defs: BTreeMap::new(),
+        }
     }
 
     /// Declare an indivisible base grain (for example `"px"` or `"tick"`).
@@ -176,7 +183,10 @@ impl GrainTable {
         }
         self.defs.insert(
             name.to_string(),
-            UnitDef { base_grain: name.to_string(), to_base: Count::one() },
+            UnitDef {
+                base_grain: name.to_string(),
+                to_base: Count::one(),
+            },
         );
         Ok(())
     }
@@ -213,7 +223,10 @@ impl GrainTable {
         };
         self.defs.insert(
             name.to_string(),
-            UnitDef { base_grain: parent.base_grain, to_base: factor.mul(&parent.to_base) },
+            UnitDef {
+                base_grain: parent.base_grain,
+                to_base: factor.mul(&parent.to_base),
+            },
         );
         Ok(())
     }
@@ -241,12 +254,33 @@ impl GrainTable {
         Ok((base_unit, scale))
     }
 
+    /// Construct an [`Amount`] already resolved to its finest base grain through this table.
+    ///
+    /// Validates `unit_name` even when `count` is zero, catching typos like `table.amount(0, "mn")`.
+    pub fn amount(&self, count: impl Into<Count>, unit_name: &str) -> ArithResult<Amount> {
+        let (base_name, scale) = self.resolve_grain(unit_name)?;
+        Ok(Amount::of(count.into().mul(&scale), Unit::of(&base_name)?))
+    }
+
+    /// Construct a [`Difference`] already resolved to its finest base grain through this table.
+    pub fn difference(
+        &self,
+        count: impl Into<SignedCount>,
+        unit_name: &str,
+    ) -> ArithResult<Difference> {
+        let (base_name, scale) = self.resolve_grain(unit_name)?;
+        Ok(Difference::of(
+            count.into().mul(&SignedCount::from_count(scale)),
+            Unit::of(&base_name)?,
+        ))
+    }
+
     /// Resolve every term in an [`Amount`] down to its finest shared base grain.
     pub fn resolve_amount(&self, amount: &Amount) -> ArithResult<Amount> {
         let mut out = Amount::zero();
         for (unit, count) in amount.terms() {
             let (base_unit, scale) = self.resolve_unit(unit)?;
-            out = out.add(&Amount::of(count.mul(&scale), base_unit));
+            out.add_term(base_unit, count.mul(&scale));
         }
         Ok(out)
     }
@@ -256,8 +290,7 @@ impl GrainTable {
         let mut out = Difference::zero();
         for (unit, signed_count) in diff.terms() {
             let (base_unit, scale) = self.resolve_unit(unit)?;
-            let scaled = signed_count.mul(&SignedCount::from_count(scale));
-            out = out.add(&Difference::of(scaled, base_unit));
+            out.add_term(base_unit, signed_count.mul(&SignedCount::from_count(scale)));
         }
         Ok(out)
     }

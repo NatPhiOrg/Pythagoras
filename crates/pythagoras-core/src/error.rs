@@ -31,7 +31,11 @@ pub enum ErrorCategory {
 impl CoreError {
     /// Construct a new error with a plain-English message.
     pub fn new(category: ErrorCategory, message: impl Into<String>) -> Self {
-        Self { category, step: None, message: message.into() }
+        Self {
+            category,
+            step: None,
+            message: message.into(),
+        }
     }
 
     /// Attach a 1-based proof step number to this error.

@@ -29,7 +29,10 @@ pub enum ArithErrorCategory {
 impl ArithError {
     /// Construct a new error with a plain-English message.
     pub fn new(category: ArithErrorCategory, message: impl Into<String>) -> Self {
-        Self { category, message: message.into() }
+        Self {
+            category,
+            message: message.into(),
+        }
     }
 }
 

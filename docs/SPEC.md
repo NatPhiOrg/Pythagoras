@@ -58,6 +58,7 @@ Every proof is a finite sequence of numbered steps (`step 1`, `step 2`, ...) ins
 | `SameStructure(X, Y)` | Tree Inspection | Checks that `X` and `Y` share a kind and have the exact same tree structure |
 | `DifferentStructure(X, Y)` | Tree Inspection | Checks that `X` and `Y` share a kind and have different tree structures |
 | `Contradiction(eq, neq)` | Non-Contradiction | From `X = Y` and `X != Y` (or `Y != X`) establishes a contradiction |
+| `ProveDistinct(X, Y, steps)` | Proof by Contradiction | Optional: supposes `X = Y` (as step 1 of `steps`); if `steps` reaches a contradiction, establishes `X != Y` |
 
 Key boundaries enforced by Layer 0:
 - **Zero-Law Guarantee:** In any space with no declared equality rules, the only equalities that can be proved are identical ones (`X = X`). No operation is ever assumed to allow swapping (commutativity) or regrouping (associativity)—any rearrangement must follow from rules explicitly declared in the active `Space`.
@@ -69,7 +70,7 @@ Key boundaries enforced by Layer 0:
 When a proof passes verification, the checker returns a sealed **`VerifiedProof`** record:
 - It is read-only after verification and keeps a snapshot of the exact `Space` and proof variables under which it was checked.
 - Every verified step stores both its proved `Fact` and a plain-English explanation of *why* that step holds.
-- If any step in the proof derived a `Contradiction`, the record flags it (`has_contradiction`) and highlights it prominently at the top when rendered so a contradiction can never go unnoticed.
+- If any step in the proof derived an explicit `Contradiction`, proved a direct self-contradiction (`X != X`), or paired conflicting `A = B` and `A != B` facts, the record automatically flags it (`has_contradiction`) and highlights it prominently at the top when rendered so a contradiction can never go unnoticed.
 
 ---
 
@@ -94,17 +95,17 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
   - **Scaling (`scale`):** Repeats an amount by a pure `Count` (`3 × 4 px = 12 px`).
   - **Pairing (`pair`):** Multiplies counts and pairs units (`3 px` paired with `4 px` gives `12 px^2`).
 - **`Difference`** is a signed per-grain directed change (`+1 a`, `-1 a`, `0`, `-1 a + 1 b`):
-  - Single-grain (or zero) differences have an immediate `Direction` (`Down`, `Same`, or `Up`); mixed multi-grain differences report `None` overall and per-grain directions via `direction_of`.
+  - `direction()` returns `Some(Same)` for zero, `Some(Up)` when every present grain moved upward (`+2 a + 3 b`), `Some(Down)` when every present grain moved downward (`-2 a - 3 b`), and `None` when grains moved in opposing directions (`+2 a - 3 b`); per-grain directions are available via `direction_of`.
   - `Amount::apply(diff)` applies a `Difference` to an `Amount`, succeeding when every grain stays non-negative and failing cleanly otherwise.
+- *(Algebraic note: over independent base grains `G`, `Amount` forms the polynomial semiring `N[G]` and `Difference` forms the signed polynomial ring `Z[G]`, where `GrainTable` resolution is an exact substitution preserving `+`, `-`, and `pair`.)*
 
 ### 3.4 Exact Measurement, Unreduced Ratios & Bounded Repetition
 - **`measure(total, step)`** performs exact Euclidean division on any single-grain `Amount` or `Difference` by a positive single-grain `step` of the same unit, returning `Measurement { steps, step_unit, remainder }` such that:
   - `total = steps × step + remainder`, and
   - `0 ≤ remainder < step`.
   - Examples: `measure(47 mm, 10 mm)` → `4` steps, `7 mm` leftover; `measure(-47 mm, 10 mm)` → `-5` steps, `3 mm` leftover.
-  - Refining every grain by factor `k` through a `GrainTable` keeps `steps` identical and scales `remainder` by `k` (Resolution Invariance).
+  - Refining every grain through a `GrainTable` keeps `steps` identical and scales `remainder` by the complete unit's multiplier (`cm -> mm` scales by `10`; `cm^2 -> mm^2` scales by `100`).
 - **`Ratio`** represents an exact **unreduced** pair `numerator / denominator` (`denominator > 0`) carrying top and bottom `Unit`s (for example `20/40`, `47/10`, `47/10 px/tick`):
-  - Matching top and bottom unit factors cancel (`mm / mm` becomes dimensionless), while common numeric factors are **never** silently divided out, preserving exact scale and resolution (`20/40` stays `20/40`).
-  - `same_proportion` and `compare_proportion` compare `A × D` against `C × B` directly without discarding resolution.
-  - `simplify()` is strictly explicit and opt-in, returning `(reduced_ratio, dropped_factor)`.
+  - Matching top and bottom unit factors cancel (`mm / mm` becomes dimensionless), while common numeric factors are **never** silently divided out, preserving the exact unreduced denominator (`20/40` stays `20/40`).
+  - Under stored equality (`==`), ratios with different unreduced denominators—such as `8/6` and `16/12`, or `20/40` and `1/2`—are genuinely distinct; they only become identical after an explicit `simplify()` step (which returns `(reduced_ratio, dropped_factor)`). Proportional comparison (`same_proportion` and `compare_proportion`) checks `A × D` against `C × B` directly without altering either ratio.
 - **`repeat(times, initial, step_fn)`** runs a finite transition `times` steps, guaranteeing termination whenever `step_fn` terminates.

@@ -1,8 +1,8 @@
 //! Finite discrete expression trees (zero laws assumed).
 //!
 //! At Layer 0, an [`Expression`] remembers its exact grouping and argument order.
-//! `(A then B) then C` and `A then (B then C)` are two distinct trees unless a
-//! [`crate::Space`] explicitly declares a rule equating them.
+//! `(A then B) then C` and `A then (B then C)` always remain two distinct trees,
+//! even if a [`crate::Space`] declares a rule equating their values.
 
 use core::fmt;
 use std::collections::BTreeMap;
@@ -45,17 +45,26 @@ impl Expression {
 
     /// Apply an operation to an ordered list of arguments.
     pub fn combine(op: impl Into<String>, args: Vec<Expression>) -> Self {
-        Self::Combine { op: op.into(), args }
+        Self::Combine {
+            op: op.into(),
+            args,
+        }
     }
 
     /// Shorthand for applying a unary operation to one expression.
     pub fn unary(op: impl Into<String>, arg: Expression) -> Self {
-        Self::Combine { op: op.into(), args: vec![arg] }
+        Self::Combine {
+            op: op.into(),
+            args: vec![arg],
+        }
     }
 
     /// Shorthand for applying a binary operation to `(left, right)`.
     pub fn binary(op: impl Into<String>, left: Expression, right: Expression) -> Self {
-        Self::Combine { op: op.into(), args: vec![left, right] }
+        Self::Combine {
+            op: op.into(),
+            args: vec![left, right],
+        }
     }
 
     /// Returns `true` if this expression is a compound operation call.

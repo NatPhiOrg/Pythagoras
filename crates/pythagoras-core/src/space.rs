@@ -71,9 +71,10 @@ impl Claim {
     /// Substitute variable bindings into both sides of this claim.
     pub fn substitute(&self, bindings: &BTreeMap<String, Expression>) -> Self {
         match self {
-            Self::Equal { left, right } => {
-                Self::Equal { left: left.substitute(bindings), right: right.substitute(bindings) }
-            }
+            Self::Equal { left, right } => Self::Equal {
+                left: left.substitute(bindings),
+                right: right.substitute(bindings),
+            },
             Self::Distinct { left, right } => Self::Distinct {
                 left: left.substitute(bindings),
                 right: right.substitute(bindings),
@@ -88,7 +89,11 @@ impl Claim {
                 format!("{} = {}", space.format_expr(left), space.format_expr(right))
             }
             Self::Distinct { left, right } => {
-                format!("{} != {}", space.format_expr(left), space.format_expr(right))
+                format!(
+                    "{} != {}",
+                    space.format_expr(left),
+                    space.format_expr(right)
+                )
             }
         }
     }
@@ -133,6 +138,12 @@ fn validate_nonempty(what: &str, name: &str) -> CoreResult<()> {
             format!("{what} name cannot be empty."),
         ));
     }
+    if name.chars().any(char::is_control) {
+        return Err(CoreError::new(
+            ErrorCategory::InvalidInput,
+            format!("{what} name cannot contain control characters."),
+        ));
+    }
     Ok(())
 }
 
@@ -167,7 +178,10 @@ impl Space {
         if !self.kinds.insert(kind.clone()) {
             return Err(CoreError::new(
                 ErrorCategory::AlreadyDeclared,
-                format!("Kind \"{kind}\" is already declared in space \"{}\".", self.name),
+                format!(
+                    "Kind \"{kind}\" is already declared in space \"{}\".",
+                    self.name
+                ),
             ));
         }
         Ok(())
@@ -182,7 +196,10 @@ impl Space {
         if !self.kinds.contains(kind) {
             return Err(CoreError::new(
                 ErrorCategory::NotDeclared,
-                format!("{context}: kind \"{kind}\" is not declared in space \"{}\".", self.name),
+                format!(
+                    "{context}: kind \"{kind}\" is not declared in space \"{}\".",
+                    self.name
+                ),
             ));
         }
         Ok(())
@@ -201,7 +218,10 @@ impl Space {
         if self.symbols.contains_key(&symbol) {
             return Err(CoreError::new(
                 ErrorCategory::AlreadyDeclared,
-                format!("Symbol \"{symbol}\" is already declared in space \"{}\".", self.name),
+                format!(
+                    "Symbol \"{symbol}\" is already declared in space \"{}\".",
+                    self.name
+                ),
             ));
         }
         self.symbols.insert(symbol, kind);
@@ -222,7 +242,10 @@ impl Space {
         if self.ops.contains_key(&name) {
             return Err(CoreError::new(
                 ErrorCategory::AlreadyDeclared,
-                format!("Operation \"{name}\" is already declared in space \"{}\".", self.name),
+                format!(
+                    "Operation \"{name}\" is already declared in space \"{}\".",
+                    self.name
+                ),
             ));
         }
         for input_kind in &inputs {
@@ -247,7 +270,15 @@ impl Space {
                 ),
             ));
         }
-        self.ops.insert(name.clone(), Operation { name, inputs, output, notation });
+        self.ops.insert(
+            name.clone(),
+            Operation {
+                name,
+                inputs,
+                output,
+                notation,
+            },
+        );
         Ok(())
     }
 
@@ -311,7 +342,10 @@ impl Space {
         if self.rules.contains_key(&name) {
             return Err(CoreError::new(
                 ErrorCategory::AlreadyDeclared,
-                format!("Rule \"{name}\" is already declared in space \"{}\".", self.name),
+                format!(
+                    "Rule \"{name}\" is already declared in space \"{}\".",
+                    self.name
+                ),
             ));
         }
         for (vname, vkind) in &vars {
@@ -325,7 +359,14 @@ impl Space {
         let conclusion_kind = self.check_claim(&name, &vars, &conclusion)?;
         self.rules.insert(
             name.clone(),
-            Rule { name, vars, conditions, condition_kinds, conclusion, conclusion_kind },
+            Rule {
+                name,
+                vars,
+                conditions,
+                condition_kinds,
+                conclusion,
+                conclusion_kind,
+            },
         );
         Ok(())
     }
@@ -379,7 +420,10 @@ impl Space {
             Expression::Symbol(name) => self.symbols.get(name).cloned().ok_or_else(|| {
                 CoreError::new(
                     ErrorCategory::NotDeclared,
-                    format!("Symbol \"{name}\" is not declared in space \"{}\".", self.name),
+                    format!(
+                        "Symbol \"{name}\" is not declared in space \"{}\".",
+                        self.name
+                    ),
                 )
             }),
             Expression::Variable(name) => {
@@ -396,7 +440,10 @@ impl Space {
                 let decl = self.ops.get(op).ok_or_else(|| {
                     CoreError::new(
                         ErrorCategory::NotDeclared,
-                        format!("Operation \"{op}\" is not declared in space \"{}\".", self.name),
+                        format!(
+                            "Operation \"{op}\" is not declared in space \"{}\".",
+                            self.name
+                        ),
                     )
                 })?;
                 if args.len() != decl.inputs.len() {
@@ -468,7 +515,9 @@ impl Space {
 
 fn format_atom(name: &str) -> String {
     let needs_quotes = name != name.trim()
-        || name.chars().any(|c| c.is_control() || matches!(c, '"' | '(' | ')' | ','));
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '(' | ')' | ','));
     if needs_quotes {
         format!("{name:?}")
     } else {

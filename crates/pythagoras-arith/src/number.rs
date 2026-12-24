@@ -10,16 +10,16 @@ use core::fmt;
 
 use crate::error::{ArithError, ArithErrorCategory, ArithResult};
 
-const LOW_MASK: u128 = 0xFFFF_FFFF_FFFF_FFFF;
-
 #[inline]
 fn low_u64(x: u128) -> u64 {
-    u64::try_from(x & LOW_MASK).unwrap_or(0)
+    let [b0, b1, b2, b3, b4, b5, b6, b7, ..] = x.to_le_bytes();
+    u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
 }
 
 #[inline]
 fn high_u64(x: u128) -> u64 {
-    u64::try_from(x.wrapping_shr(64)).unwrap_or(0)
+    let [.., b8, b9, b10, b11, b12, b13, b14, b15] = x.to_le_bytes();
+    u64::from_le_bytes([b8, b9, b10, b11, b12, b13, b14, b15])
 }
 
 /// An exact, width-free non-negative whole number (`0, 1, 2, ...`).
@@ -79,7 +79,11 @@ impl Count {
             return 0;
         };
         let top_bits = 64usize.saturating_sub(usize::try_from(top.leading_zeros()).unwrap_or(64));
-        self.limbs.len().saturating_sub(1).saturating_mul(64).saturating_add(top_bits)
+        self.limbs
+            .len()
+            .saturating_sub(1)
+            .saturating_mul(64)
+            .saturating_add(top_bits)
     }
 
     /// Exact addition `self + other`.
@@ -198,12 +202,23 @@ impl Count {
                 format!("Cannot divide {self} by zero."),
             ));
         }
+        Ok(self.div_rem_nonzero(divisor))
+    }
+
+    /// Total binary long division when the caller has already established `divisor > 0`.
+    pub(crate) fn div_rem_nonzero(&self, divisor: &Self) -> (Self, Self) {
         let mut q = vec![0u64; self.limbs.len()];
         let mut rem = Self::zero();
         for bit in (0..self.bit_len()).rev() {
             let word = bit.checked_div(64).unwrap_or(0);
             let shift = u32::try_from(bit.checked_rem(64).unwrap_or(0)).unwrap_or(0);
-            let next_bit = self.limbs.get(word).copied().unwrap_or(0).wrapping_shr(shift) & 1;
+            let next_bit = self
+                .limbs
+                .get(word)
+                .copied()
+                .unwrap_or(0)
+                .wrapping_shr(shift)
+                & 1;
 
             // rem = rem * 2 + next_bit
             let mut carry = next_bit;
@@ -223,7 +238,7 @@ impl Count {
                 }
             }
         }
-        Ok((Self::from_limbs(q), rem))
+        (Self::from_limbs(q), rem)
     }
 
     /// Exact greatest common divisor computed by Euclid's algorithm.
@@ -231,9 +246,7 @@ impl Count {
         let mut x = a.clone();
         let mut y = b.clone();
         while !y.is_zero() {
-            let Ok((_, r)) = x.div_rem(&y) else {
-                break;
-            };
+            let (_, r) = x.div_rem_nonzero(&y);
             x = y;
             y = r;
         }
@@ -258,7 +271,11 @@ impl PartialOrd for Count {
 
 impl From<u64> for Count {
     fn from(n: u64) -> Self {
-        if n == 0 { Self::zero() } else { Self { limbs: vec![n] } }
+        if n == 0 {
+            Self::zero()
+        } else {
+            Self { limbs: vec![n] }
+        }
     }
 }
 
@@ -283,9 +300,7 @@ impl fmt::Display for Count {
         let mut cur = self.clone();
         let mut digits: Vec<u8> = Vec::new();
         while !cur.is_zero() {
-            let Ok((q, r)) = cur.div_rem(&ten) else {
-                break;
-            };
+            let (q, r) = cur.div_rem_nonzero(&ten);
             let d = u8::try_from(r.limbs.first().copied().unwrap_or(0)).unwrap_or(0);
             digits.push(b'0'.saturating_add(d));
             cur = q;
@@ -309,17 +324,30 @@ pub struct SignedCount {
 impl SignedCount {
     /// Zero (`0`).
     pub fn zero() -> Self {
-        Self { negative: false, magnitude: Count::zero() }
+        Self {
+            negative: false,
+            magnitude: Count::zero(),
+        }
     }
 
     /// One (`1`).
     pub fn one() -> Self {
-        Self { negative: false, magnitude: Count::one() }
+        Self {
+            negative: false,
+            magnitude: Count::one(),
+        }
     }
 
     /// Construct from a sign flag and magnitude (canonicalizes zero automatically).
     pub fn from_parts(negative: bool, magnitude: Count) -> Self {
-        if magnitude.is_zero() { Self::zero() } else { Self { negative, magnitude } }
+        if magnitude.is_zero() {
+            Self::zero()
+        } else {
+            Self {
+                negative,
+                magnitude,
+            }
+        }
     }
 
     /// Promote a non-negative [`Count`] into a [`SignedCount`].
@@ -367,7 +395,11 @@ impl SignedCount {
 
     /// Convert to [`Count`] if this value is non-negative (`>= 0`).
     pub fn to_count(&self) -> Option<Count> {
-        if self.negative { None } else { Some(self.magnitude.clone()) }
+        if self.negative {
+            None
+        } else {
+            Some(self.magnitude.clone())
+        }
     }
 
     /// Exact negation `-self`.
@@ -382,12 +414,14 @@ impl SignedCount {
         } else {
             match self.magnitude.cmp(&other.magnitude) {
                 Ordering::Equal => Self::zero(),
-                Ordering::Greater => {
-                    Self::from_parts(self.negative, self.magnitude.sub_unchecked_ge(&other.magnitude))
-                }
-                Ordering::Less => {
-                    Self::from_parts(other.negative, other.magnitude.sub_unchecked_ge(&self.magnitude))
-                }
+                Ordering::Greater => Self::from_parts(
+                    self.negative,
+                    self.magnitude.sub_unchecked_ge(&other.magnitude),
+                ),
+                Ordering::Less => Self::from_parts(
+                    other.negative,
+                    other.magnitude.sub_unchecked_ge(&self.magnitude),
+                ),
             }
         }
     }
@@ -399,7 +433,10 @@ impl SignedCount {
 
     /// Exact multiplication `self * other`.
     pub fn mul(&self, other: &Self) -> Self {
-        Self::from_parts(self.negative != other.negative, self.magnitude.mul(&other.magnitude))
+        Self::from_parts(
+            self.negative != other.negative,
+            self.magnitude.mul(&other.magnitude),
+        )
     }
 
     /// Exact Euclidean division by a positive [`Count`] `divisor`:

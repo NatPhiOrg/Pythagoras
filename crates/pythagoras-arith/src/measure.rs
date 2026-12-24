@@ -156,7 +156,12 @@ impl Ratio {
             ));
         }
         let (top_unit, bottom_unit) = top_unit.cancel_with(&bottom_unit);
-        Ok(Self { numerator, denominator, top_unit, bottom_unit })
+        Ok(Self {
+            numerator,
+            denominator,
+            top_unit,
+            bottom_unit,
+        })
     }
 
     /// Construct an unreduced ratio between two non-zero single-grain quantities
@@ -165,7 +170,8 @@ impl Ratio {
     /// For zero ratios, use [`Ratio::new`] or [`Ratio::rate`] so the intended unit is explicit.
     pub fn between(numerator: impl Into<Difference>, denominator: &Amount) -> ArithResult<Self> {
         let numerator = numerator.into();
-        let (den_unit, den_count) = require_positive_single_grain(denominator, "Ratio denominator")?;
+        let (den_unit, den_count) =
+            require_positive_single_grain(denominator, "Ratio denominator")?;
         if numerator.is_zero() {
             return Err(ArithError::new(
                 ArithErrorCategory::InvalidInput,
@@ -180,7 +186,12 @@ impl Ratio {
                 format!("Ratio numerator ({numerator}) must be a single-grain quantity."),
             ));
         };
-        Self::rate(num_count.clone(), den_count.clone(), num_unit.clone(), den_unit.clone())
+        Self::rate(
+            num_count.clone(),
+            den_count.clone(),
+            num_unit.clone(),
+            den_unit.clone(),
+        )
     }
 
     /// Exact numerator (`A` in `A/B`).
@@ -242,8 +253,12 @@ impl Ratio {
     /// Compare two ratios with matching units via `A * D` vs `C * B`.
     pub fn compare_proportion(&self, other: &Self) -> ArithResult<Direction> {
         self.require_same_units(other, "compare")?;
-        let lhs = self.numerator.mul(&SignedCount::from_count(other.denominator.clone()));
-        let rhs = other.numerator.mul(&SignedCount::from_count(self.denominator.clone()));
+        let lhs = self
+            .numerator
+            .mul(&SignedCount::from_count(other.denominator.clone()));
+        let rhs = other
+            .numerator
+            .mul(&SignedCount::from_count(self.denominator.clone()));
         Ok(match lhs.cmp(&rhs) {
             Ordering::Less => Direction::Down,
             Ordering::Equal => Direction::Same,
@@ -272,10 +287,19 @@ impl Ratio {
                 self.bottom_unit.clone(),
             );
         }
-        let left = self.numerator.mul(&SignedCount::from_count(other.denominator.clone()));
-        let right = other.numerator.mul(&SignedCount::from_count(self.denominator.clone()));
+        let left = self
+            .numerator
+            .mul(&SignedCount::from_count(other.denominator.clone()));
+        let right = other
+            .numerator
+            .mul(&SignedCount::from_count(self.denominator.clone()));
         let den = self.denominator.mul(&other.denominator);
-        Self::rate(left.add(&right), den, self.top_unit.clone(), self.bottom_unit.clone())
+        Self::rate(
+            left.add(&right),
+            den,
+            self.top_unit.clone(),
+            self.bottom_unit.clone(),
+        )
     }
 
     /// Exact subtraction `self - other` of two ratios with matching units (never auto-reduces).
@@ -303,8 +327,14 @@ impl Ratio {
                 format!("Cannot divide ratio ({self}) by zero ratio ({other})."),
             ));
         }
-        let raw_num = self.numerator.mul(&SignedCount::from_count(other.denominator.clone()));
-        let num = if other.numerator.is_negative() { raw_num.negate() } else { raw_num };
+        let raw_num = self
+            .numerator
+            .mul(&SignedCount::from_count(other.denominator.clone()));
+        let num = if other.numerator.is_negative() {
+            raw_num.negate()
+        } else {
+            raw_num
+        };
         let den = self.denominator.mul(other.numerator.magnitude());
         let top = self.top_unit.pair(&other.bottom_unit)?;
         let bottom = self.bottom_unit.pair(&other.top_unit)?;
@@ -318,15 +348,8 @@ impl Ratio {
         if g.is_zero() || g.is_one() {
             return (self.clone(), Count::one());
         }
-        let num_mag = self
-            .numerator
-            .magnitude()
-            .div_rem(&g)
-            .map_or_else(|_| self.numerator.magnitude().clone(), |(q, _)| q);
-        let den = self
-            .denominator
-            .div_rem(&g)
-            .map_or_else(|_| self.denominator.clone(), |(q, _)| q);
+        let (num_mag, _) = self.numerator.magnitude().div_rem_nonzero(&g);
+        let (den, _) = self.denominator.div_rem_nonzero(&g);
         let reduced = Self {
             numerator: SignedCount::from_parts(self.numerator.is_negative(), num_mag),
             denominator: den,
