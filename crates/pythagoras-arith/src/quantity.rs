@@ -1,8 +1,10 @@
 //! Grained quantities: [`Amount`], [`Difference`], and [`Direction`].
 //!
 //! Matching grains combine directly (`3a + 4a = 7a`), while different grains
-//! stay distinct (`1a + 1b = 1a + 1b`). Directed difference (`A - B`) never
-//! clamps to zero and separates signed changes from non-negative amounts.
+//! stay distinct (`1a + 1b = 1a + 1b`, `0px + 0tick = 0px + 0tick`). Every
+//! quantity—including zero—keeps its explicit grain (`0px` stays `0px`, bare
+//! `0` stays dimensionless `0`). Directed difference (`A - B`) never clamps to
+//! zero and separates signed changes from non-negative amounts.
 
 use core::fmt;
 use std::collections::BTreeMap;
@@ -32,28 +34,38 @@ impl fmt::Display for Direction {
     }
 }
 
-/// A strictly non-negative multi-grain quantity (`0`, `7a`, `1a + 1b`, `12px^2`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+/// A strictly non-negative multi-grain quantity (`0`, `0px`, `7a`, `1a + 1b`, `12px^2`).
+///
+/// Every unit present in an `Amount` is preserved explicitly even at count `0`,
+/// so `0px` stays in `px`, `0px + 0tick` stays `0px + 0tick`, and bare `0` stays
+/// dimensionless (`Unit::bare()`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Amount {
     terms: BTreeMap<Unit, Count>,
 }
 
+impl Default for Amount {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
 impl Amount {
-    /// The empty amount `0`.
+    /// The bare dimensionless zero `0` (`0` of `Unit::bare()`).
     pub fn zero() -> Self {
+        Self::of(Count::zero(), Unit::bare())
+    }
+
+    pub(crate) fn empty() -> Self {
         Self {
             terms: BTreeMap::new(),
         }
     }
 
-    /// Construct a single-unit amount (for example `Amount::of(12u64, px2)`).
+    /// Construct a single-unit amount (for example `Amount::of(12u64, px2)` or `Amount::of(0u64, px)`).
     pub fn of(count: impl Into<Count>, unit: Unit) -> Self {
-        let count = count.into();
-        if count.is_zero() {
-            return Self::zero();
-        }
         let mut terms = BTreeMap::new();
-        terms.insert(unit, count);
+        terms.insert(unit, count.into());
         Self { terms }
     }
 
@@ -67,12 +79,12 @@ impl Amount {
         Self::of(count, Unit::bare())
     }
 
-    /// Returns `true` if this amount is zero across all grains.
+    /// Returns `true` if every grain present in this amount has count `0`.
     pub fn is_zero(&self) -> bool {
-        self.terms.is_empty()
+        self.terms.values().all(Count::is_zero)
     }
 
-    /// All non-zero `(unit, count)` terms in canonical unit order.
+    /// All `(unit, count)` terms in canonical unit order (including explicit zero terms).
     pub fn terms(&self) -> &BTreeMap<Unit, Count> {
         &self.terms
     }
@@ -82,7 +94,7 @@ impl Amount {
         self.terms.get(unit).cloned().unwrap_or_else(Count::zero)
     }
 
-    /// If this amount has exactly one non-zero unit term, return `Some((unit, count))`.
+    /// If this amount carries exactly one unit term (even at count `0`), return `Some((unit, count))`.
     pub fn single_term(&self) -> Option<(&Unit, &Count)> {
         if self.terms.len() == 1 {
             self.terms.iter().next()
@@ -92,9 +104,6 @@ impl Amount {
     }
 
     pub(crate) fn add_term(&mut self, unit: Unit, count: Count) {
-        if count.is_zero() {
-            return;
-        }
         let updated = match self.terms.get(&unit) {
             Some(existing) => existing.add(&count),
             None => count,
@@ -102,7 +111,8 @@ impl Amount {
         self.terms.insert(unit, updated);
     }
 
-    /// Combine two amounts (`+`): matching grains add directly; different grains stay separate.
+    /// Combine two amounts (`+`): matching grains add directly; different grains stay separate
+    /// (including typed zeros: `0px + 0tick = 0px + 0tick`).
     pub fn add(&self, other: &Self) -> Self {
         let mut out = self.clone();
         for (unit, count) in &other.terms {
@@ -111,16 +121,13 @@ impl Amount {
         out
     }
 
-    /// Directed difference `self - other` (lossless, never clamps to zero).
+    /// Directed difference `self - other` (lossless, preserves units even when cancelling to zero).
     pub fn difference(&self, other: &Self) -> Difference {
         Difference::from(self).sub(&Difference::from(other))
     }
 
-    /// Bounded repetition (scaling): repeat this amount `factor` times (same units).
+    /// Bounded repetition (scaling): repeat this amount `factor` times (preserving all units).
     pub fn scale(&self, factor: &Count) -> Self {
-        if factor.is_zero() || self.is_zero() {
-            return Self::zero();
-        }
         let terms = self
             .terms
             .iter()
@@ -130,19 +137,23 @@ impl Amount {
     }
 
     /// Pairing (product grains): pairs every unit of `self` with every unit of `other`
-    /// (`3px` paired with `4px` gives `12px^2`).
+    /// (`3px` paired with `4px` gives `12px^2`; `0px` paired with `0px` gives `0px^2`).
     pub fn pair(&self, other: &Self) -> ArithResult<Self> {
-        let mut out = Self::zero();
+        let mut out = Self::empty();
         for (u1, c1) in &self.terms {
             for (u2, c2) in &other.terms {
                 out.add_term(u1.pair(u2)?, c1.mul(c2));
             }
         }
-        Ok(out)
+        if out.terms.is_empty() {
+            Ok(Self::zero())
+        } else {
+            Ok(out)
+        }
     }
 
     /// Apply a signed [`Difference`] to this [`Amount`], failing cleanly if any
-    /// grain would drop below zero.
+    /// grain would drop below zero. Units are preserved even when a grain reaches zero.
     pub fn apply(&self, change: &Difference) -> ArithResult<Self> {
         let mut result_terms = self.terms.clone();
         for (unit, delta) in &change.terms {
@@ -155,11 +166,7 @@ impl Amount {
                     ),
                 ));
             };
-            if nonneg.is_zero() {
-                result_terms.remove(unit);
-            } else {
-                result_terms.insert(unit.clone(), nonneg);
-            }
+            result_terms.insert(unit.clone(), nonneg);
         }
         Ok(Self {
             terms: result_terms,
@@ -190,28 +197,37 @@ impl fmt::Display for Amount {
     }
 }
 
-/// A signed per-grain directed change (`0`, `+1a`, `-1a`, `-1a + 1b`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+/// A signed per-grain directed change (`0`, `0px`, `+1a`, `-1a`, `-1a + 1b`).
+///
+/// Every unit present in a `Difference` is preserved explicitly even at count `0`,
+/// so `4a - 4a = 0a` and `0px + 0tick = 0px + 0tick`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Difference {
     terms: BTreeMap<Unit, SignedCount>,
 }
 
+impl Default for Difference {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
 impl Difference {
-    /// Zero difference (`0`, direction [`Direction::Same`]).
+    /// Bare dimensionless zero difference (`0`, direction [`Direction::Same`]).
     pub fn zero() -> Self {
+        Self::of(SignedCount::zero(), Unit::bare())
+    }
+
+    pub(crate) fn empty() -> Self {
         Self {
             terms: BTreeMap::new(),
         }
     }
 
-    /// Construct a single-unit directed difference.
+    /// Construct a single-unit directed difference (preserving the unit even at `0`).
     pub fn of(count: impl Into<SignedCount>, unit: Unit) -> Self {
-        let count = count.into();
-        if count.is_zero() {
-            return Self::zero();
-        }
         let mut terms = BTreeMap::new();
-        terms.insert(unit, count);
+        terms.insert(unit, count.into());
         Self { terms }
     }
 
@@ -220,12 +236,12 @@ impl Difference {
         Ok(Self::of(count, Unit::of(grain_name)?))
     }
 
-    /// Returns `true` if every grain has zero change.
+    /// Returns `true` if every grain present has zero change.
     pub fn is_zero(&self) -> bool {
-        self.terms.is_empty()
+        self.terms.values().all(SignedCount::is_zero)
     }
 
-    /// All non-zero `(unit, signed_count)` terms in canonical unit order.
+    /// All `(unit, signed_count)` terms in canonical unit order (including explicit zero terms).
     pub fn terms(&self) -> &BTreeMap<Unit, SignedCount> {
         &self.terms
     }
@@ -238,7 +254,7 @@ impl Difference {
             .unwrap_or_else(SignedCount::zero)
     }
 
-    /// If this difference has exactly one non-zero unit term, return `Some((unit, signed_count))`.
+    /// If this difference carries exactly one unit term (even at `0`), return `Some((unit, signed_count))`.
     pub fn single_term(&self) -> Option<(&Unit, &SignedCount)> {
         if self.terms.len() == 1 {
             self.terms.iter().next()
@@ -248,20 +264,20 @@ impl Difference {
     }
 
     /// Overall [`Direction`] of this change:
-    /// - `Some(Same)` when zero across all grains
-    /// - `Some(Up)` when every present grain moved upward (e.g. `+2a + 3b`)
-    /// - `Some(Down)` when every present grain moved downward (e.g. `-2a - 3b`)
+    /// - `Some(Same)` when every present grain has zero change
+    /// - `Some(Up)` when every non-zero grain moved upward (e.g. `+2a + 3b`, `0a + 3b`)
+    /// - `Some(Down)` when every non-zero grain moved downward (e.g. `-2a - 3b`, `0a - 3b`)
     /// - `None` when grains moved in opposing directions (e.g. `+2a - 3b`)
     pub fn direction(&self) -> Option<Direction> {
-        if self.terms.is_empty() {
+        if self.is_zero() {
             return Some(Direction::Same);
         }
-        if self.terms.values().all(SignedCount::is_positive) {
-            Some(Direction::Up)
-        } else if self.terms.values().all(SignedCount::is_negative) {
-            Some(Direction::Down)
-        } else {
-            None
+        let has_pos = self.terms.values().any(SignedCount::is_positive);
+        let has_neg = self.terms.values().any(SignedCount::is_negative);
+        match (has_pos, has_neg) {
+            (true, false) => Some(Direction::Up),
+            (false, true) => Some(Direction::Down),
+            _ => None,
         }
     }
 
@@ -277,7 +293,7 @@ impl Difference {
         }
     }
 
-    /// Reverse every direction (`+1a` becomes `-1a`).
+    /// Reverse every direction (`+1a` becomes `-1a`; `0px` stays `0px`).
     pub fn negate(&self) -> Self {
         let terms = self
             .terms
@@ -288,18 +304,11 @@ impl Difference {
     }
 
     pub(crate) fn add_term(&mut self, unit: Unit, delta: SignedCount) {
-        if delta.is_zero() {
-            return;
-        }
         let updated = match self.terms.get(&unit) {
             Some(existing) => existing.add(&delta),
             None => delta,
         };
-        if updated.is_zero() {
-            self.terms.remove(&unit);
-        } else {
-            self.terms.insert(unit, updated);
-        }
+        self.terms.insert(unit, updated);
     }
 
     /// Combine two directed differences (`+`).
@@ -316,17 +325,31 @@ impl Difference {
         self.add(&other.negate())
     }
 
-    /// Scale a directed difference by a [`SignedCount`].
+    /// Scale a directed difference by a [`SignedCount`] (preserving all units).
     pub fn scale(&self, factor: &SignedCount) -> Self {
-        if factor.is_zero() || self.is_zero() {
-            return Self::zero();
-        }
         let terms = self
             .terms
             .iter()
             .map(|(unit, count)| (unit.clone(), count.mul(factor)))
             .collect();
         Self { terms }
+    }
+
+    /// Pairing (bilinear product of signed differences): pairs every unit of `self`
+    /// with every unit of `other` (`(-3px)` paired with `(-3px)` gives `+9px^2`;
+    /// `(-3px)` paired with `(+4tick)` gives `-12px·tick`; `0px` paired with `0px` gives `0px^2`).
+    pub fn pair(&self, other: &Self) -> ArithResult<Self> {
+        let mut out = Self::empty();
+        for (u1, c1) in &self.terms {
+            for (u2, c2) in &other.terms {
+                out.add_term(u1.pair(u2)?, c1.mul(c2));
+            }
+        }
+        if out.terms.is_empty() {
+            Ok(Self::zero())
+        } else {
+            Ok(out)
+        }
     }
 }
 
@@ -363,8 +386,10 @@ impl fmt::Display for Difference {
             if idx == 0 {
                 if count.is_negative() {
                     write!(f, "-{body}")?;
-                } else {
+                } else if count.is_positive() {
                     write!(f, "+{body}")?;
+                } else {
+                    write!(f, "{body}")?;
                 }
             } else if count.is_negative() {
                 write!(f, " - {body}")?;

@@ -1,51 +1,46 @@
 # Rational Geometry in Pythagoras (.ptg)
 #
 # Geometry with ZERO square roots, ZERO pi, ZERO sin/cos, and ZERO floats.
-# Instead of forcing areas onto a 1D ruler with irrational square roots:
-#   - Quadrance (Q = dx^2 + dy^2, unit px^2) replaces length
-#   - Spread    (s = dy^2 / (dx^2 + dy^2), exact Ratio) replaces angle
+# Works for ANY grain (px, mm, cm, ...) using signed Difference pairing:
+#   - Quadrance (Q = dx^2 + dy^2, unit grain^2) replaces length
+#   - Spread    (s = dy^2 / (dx^2 + dy^2), exact dimensionless Ratio) replaces angle
 
 grains
 {
   base px
 }
 
-# Exact squared magnitude of a signed displacement (always an Amount in px^2).
-define square_px(d)
-{
-  let mag = if d < +0px then apply (-d) to 0px else apply d to 0px
-  mag pair mag
-}
-
-# Quadrance between two 2D grid points [x1, y1] and [x2, y2].
+# Quadrance between any two 2D grid points [x1, y1] and [x2, y2] (unit-generic!).
 define quadrance(p1, p2)
 {
   let dx = p2[0] - p1[0]
   let dy = p2[1] - p1[1]
-  square_px(dx) + square_px(dy)
+  (dx pair dx) + (dy pair dy)
 }
 
-# Spread between the horizontal axis and the line from p1 to p2 (works for any two points).
+# Spread between the horizontal axis and the line from p1 to p2 (dimensionless Ratio,
+# including horizontal lines where dy = 0px -> 0px^2 / qx = 0/qx dimensionless).
 define spread_from_x(p1, p2)
 {
   let dx = p2[0] - p1[0]
   let dy = p2[1] - p1[1]
-  let qx = square_px(dx)
-  let qy = square_px(dy)
+  let qx = dx pair dx
+  let qy = dy pair dy
   qy / (qx + qy)
 }
 
 # 1. The unit square [0px, 0px] -> [1px, 1px]:
-#    Side quadrance = 1px^2, diagonal quadrance = 2px^2, corner spread = 1/2.
-#    No sqrt(2) needed anywhere!
+#    Side quadrance = +1px^2, diagonal quadrance = +2px^2, corner spread = 1/2.
+#    Horizontal spread from origin to [3px, 0px] = 0/9 (dimensionless!).
 let origin = [0px, 0px]
 let corner = [1px, 1px]
 let side_q = quadrance(origin, [1px, 0px])
 let diag_q = quadrance(origin, corner)
 let corner_spread = spread_from_x(origin, corner)
+let horiz_spread = spread_from_x(origin, [3px, 0px])
 
 # 2. The classic 3-4-5 right triangle:
-#    Q1 = 9px^2, Q2 = 16px^2, Q3 = 25px^2 (exact Pythagoras: Q1 + Q2 == Q3).
+#    Q1 = +9px^2, Q2 = +16px^2, Q3 = +25px^2 (exact Pythagoras: Q1 + Q2 == Q3).
 let a = [0px, 0px]
 let b = [3px, 0px]
 let c = [3px, 4px]
@@ -57,14 +52,16 @@ let s_ac = spread_from_x(a, c)
 show side_q
 show diag_q
 show corner_spread
+show horiz_spread
 show q1
 show q2
 show q3
 show s_ac
 
-check side_q == 1px^2
-check diag_q == 2px^2
+check side_q == +1px^2
+check diag_q == +2px^2
 check corner_spread == 1 / 2
+check horiz_spread == 0 / 9
 check q1 + q2 == q3
-check q3 == 25px^2
+check q3 == +25px^2
 check s_ac == 16 / 25

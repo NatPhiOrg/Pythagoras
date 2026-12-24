@@ -22,6 +22,9 @@ pub enum ArithErrorCategory {
     GrainMismatch,
     /// Attempted to measure or divide by zero.
     DivisionByZero,
+    /// Attempted to divide by a non-zero algebraic element whose determinant is zero
+    /// (for example `3*eps` when `eps^2 = 0`, or `1 + t` when `t^2 = 1`).
+    NonInvertible,
     /// Applying a directed difference would push an [`crate::Amount`] below zero.
     NegativeAmount,
 }

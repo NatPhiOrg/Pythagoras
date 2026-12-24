@@ -316,6 +316,28 @@ pub fn lex(source: &str) -> LangResult<Vec<Token>> {
                         i = i.saturating_add(1);
                         break;
                     }
+                    if c == '\\' {
+                        let Some(&next) = chars.get(i.saturating_add(1)) else {
+                            return Err(LangError::at(
+                                line,
+                                "Unterminated escape sequence in string literal.",
+                            ));
+                        };
+                        match next {
+                            '\\' => text.push('\\'),
+                            '"' => text.push('"'),
+                            other => {
+                                return Err(LangError::at(
+                                    line,
+                                    format!(
+                                        "Unsupported escape sequence '\\{other}' in string literal (use '\\\\' or '\\\"')."
+                                    ),
+                                ));
+                            }
+                        }
+                        i = i.saturating_add(2);
+                        continue;
+                    }
                     if c == '\n' || c.is_control() {
                         return Err(LangError::at(
                             line,

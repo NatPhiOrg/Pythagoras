@@ -504,7 +504,15 @@ impl Space {
                         )
                     }
                     (Notation::Prefix, [inner]) => {
-                        format!("{op_display}{}", self.format_grouped(inner))
+                        let word_prefix = op_display
+                            .chars()
+                            .last()
+                            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+                        if word_prefix {
+                            format!("{op_display}({})", self.format_expr(inner))
+                        } else {
+                            format!("{op_display}{}", self.format_grouped(inner))
+                        }
                     }
                     _ => {
                         let rendered: Vec<String> =

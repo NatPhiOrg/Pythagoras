@@ -1005,6 +1005,66 @@ fn conditional_rules_support_equality_and_distinctness_conditions() {
 }
 
 #[test]
+fn word_prefix_renders_unambiguously_and_independent_subproof_conflicts_are_flagged() {
+    // 1. Word-like prefix ops render as `neg(a)` rather than joining into `nega`.
+    let mut s = Space::new("Prefix Disambiguation");
+    s.add_kind("T").unwrap();
+    s.add_symbol("a", "T").unwrap();
+    s.add_symbol("nega", "T").unwrap();
+    s.add_op("neg", vec!["T".into()], "T", Notation::Prefix)
+        .unwrap();
+    s.add_op("-", vec!["T".into()], "T", Notation::Prefix)
+        .unwrap();
+
+    let neg_a = Expression::unary("neg", Expression::symbol("a"));
+    let minus_a = Expression::unary("-", Expression::symbol("a"));
+    assert_eq!(s.format_expr(&neg_a), "neg(a)");
+    assert_eq!(s.format_expr(&minus_a), "-a");
+    assert_ne!(
+        s.format_expr(&neg_a),
+        s.format_expr(&Expression::symbol("nega"))
+    );
+
+    // 2. An assumption-independent conflict inside ProveDistinct is surfaced loudly.
+    let mut broken = Space::new("Broken");
+    broken.add_kind("Amount").unwrap();
+    broken.add_symbol("0", "Amount").unwrap();
+    broken.add_symbol("1", "Amount").unwrap();
+    broken
+        .add_distinct(
+            "zero_isnt_one",
+            BTreeMap::new(),
+            Expression::symbol("0"),
+            Expression::symbol("1"),
+        )
+        .unwrap();
+    broken
+        .add_rule(
+            "collapse",
+            BTreeMap::new(),
+            Expression::symbol("0"),
+            Expression::symbol("1"),
+        )
+        .unwrap();
+
+    let mut script = ProofScript::new("Unrelated contradiction discharges assumption");
+    script.push(Step::ProveDistinct {
+        left: Expression::symbol("0"),
+        right: Expression::symbol("0"),
+        steps: vec![
+            Step::by_rule("collapse", BTreeMap::new()),
+            Step::by_rule("zero_isnt_one", BTreeMap::new()),
+        ],
+    });
+    let verified = verify_proof(&broken, &script).unwrap();
+    assert!(verified.steps()[0].has_independent_conflict());
+    assert!(verified.has_contradiction());
+    assert!(verified
+        .render()
+        .contains("derived a conflict without using its assumption"));
+}
+
+#[test]
 fn core_source_contains_zero_float_types() {
     let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in std::fs::read_dir(&src_dir).unwrap() {

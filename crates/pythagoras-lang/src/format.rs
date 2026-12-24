@@ -10,11 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use pythagoras_core::{Expression, Fact, Notation, Space, VerifiedProof, VerifiedStep};
 
 use crate::ast::{
-    format_unit_factors, ArithExpr, CheckExpr, CondExpr, GrainDecl, NumberedStep, Program,
-    ProofClaim, ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceItem, StepRef, Stmt,
+    format_unit_factors, ArithExpr, CondExpr, GrainDecl, NumberedStep, Program, ProofClaim,
+    ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceItem, StepRef, Stmt,
 };
 use crate::error::LangResult;
-use crate::eval::{eval_program_with_notes, StmtNote};
+use crate::eval::{eval_program_with_notes, CheckedProof, StmtNote};
 use crate::parser::parse;
 
 /// Verify `source` and return the full human-readable (expanded) `.ptg` version,
@@ -36,7 +36,7 @@ pub fn compact_source(source: &str) -> LangResult<String> {
 
 fn render_program(
     program: &Program,
-    proofs: &[VerifiedProof],
+    proofs: &[CheckedProof],
     notes: &[StmtNote],
     expanded: bool,
 ) -> String {
@@ -123,8 +123,8 @@ fn render_program(
                 i = i.saturating_add(1);
             }
             Stmt::Proof(decl) => {
-                if let Some(verified) = proofs.get(proof_idx) {
-                    blocks.push(fmt_proof_decl(decl, verified, expanded));
+                if let Some(checked) = proofs.get(proof_idx) {
+                    blocks.push(fmt_proof_decl(decl, &checked.proof, expanded));
                     proof_idx = proof_idx.saturating_add(1);
                 }
                 i = i.saturating_add(1);
@@ -147,12 +147,7 @@ fn render_arith_group(stmts: &[Stmt], notes: &[StmtNote], expanded: bool) -> Str
         let line = match stmt {
             Stmt::Let { name, expr, .. } => format!("let {name} = {}", fmt_arith(expr)),
             Stmt::Show { expr, .. } => format!("show {}", fmt_arith(expr)),
-            Stmt::Check { check, .. } => match check {
-                CheckExpr::Compare(cond) => format!("check {}", fmt_cond(cond)),
-                CheckExpr::SameProportion(a, b) => {
-                    format!("check same_proportion({}, {})", fmt_arith(a), fmt_arith(b))
-                }
-            },
+            Stmt::Check { check, .. } => format!("check {}", fmt_cond(check)),
             _ => String::new(),
         };
         if expanded && matches!(notes.get(idx), Some(StmtNote::Inline(_))) {
@@ -187,10 +182,28 @@ fn render_arith_group(stmts: &[Stmt], notes: &[StmtNote], expanded: bool) -> Str
     out_lines.join("\n")
 }
 
+fn quote_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len().saturating_add(2));
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn fmt_space_decl(decl: &SpaceDecl) -> String {
     let header = match &decl.extends {
-        Some(parent) => format!("space {:?} starts with {:?}", decl.name, parent),
-        None => format!("space {:?}", decl.name),
+        Some(parent) => format!(
+            "space {} starts with {}",
+            quote_str(&decl.name),
+            quote_str(parent)
+        ),
+        None => format!("space {}", quote_str(&decl.name)),
     };
     let mut lines = vec![header, "{".to_string()];
     let mut in_symbols_block = false;
@@ -286,9 +299,9 @@ fn fmt_proof_decl(decl: &ProofDecl, verified: &VerifiedProof, expanded: bool) ->
         format!(" for ({})", parts.join(", "))
     };
     lines.push(format!(
-        "prove {} in {:?}{for_part}",
+        "prove {} in {}{for_part}",
         goals.join(" and "),
-        decl.space_name
+        quote_str(&decl.space_name)
     ));
     if expanded {
         lines.push(String::new());
@@ -829,13 +842,13 @@ fn fmt_arith(expr: &ArithExpr) -> String {
         ArithExpr::Pos { inner, .. } => format!("+{}", fmt_child(inner, 5)),
         ArithExpr::Neg { inner, .. } => format!("-{}", fmt_child(inner, 5)),
         ArithExpr::Add { left, right, .. } => {
-            format!("{} + {}", fmt_child(left, 2), fmt_child(right, 2))
+            format!("{} + {}", fmt_child(left, 2), fmt_child(right, 3))
         }
         ArithExpr::Sub { left, right, .. } => {
             format!("{} - {}", fmt_child(left, 2), fmt_child(right, 3))
         }
         ArithExpr::Mul { left, right, .. } => {
-            format!("{} * {}", fmt_child(left, 3), fmt_child(right, 3))
+            format!("{} * {}", fmt_child(left, 3), fmt_child(right, 4))
         }
         ArithExpr::Pair { left, right, .. } => {
             format!("{} pair {}", fmt_child(left, 3), fmt_child(right, 4))
@@ -920,5 +933,8 @@ fn fmt_cond(cond: &CondExpr) -> String {
         CondExpr::LessEq(a, b) => format!("{} <= {}", fmt_arith(a), fmt_arith(b)),
         CondExpr::Greater(a, b) => format!("{} > {}", fmt_arith(a), fmt_arith(b)),
         CondExpr::GreaterEq(a, b) => format!("{} >= {}", fmt_arith(a), fmt_arith(b)),
+        CondExpr::SameProportion(a, b) => {
+            format!("same_proportion({}, {})", fmt_arith(a), fmt_arith(b))
+        }
     }
 }

@@ -85,13 +85,6 @@ fn require_positive_single_grain<'a>(
 pub fn measure(total: impl Into<Difference>, step: &Amount) -> ArithResult<Measurement> {
     let total = total.into();
     let (step_unit, step_count) = require_positive_single_grain(step, "Measuring step")?;
-    if total.is_zero() {
-        return Ok(Measurement {
-            steps: SignedCount::zero(),
-            step_unit: step.clone(),
-            remainder: Amount::zero(),
-        });
-    }
     let Some((total_unit, total_count)) = total.single_term() else {
         return Err(ArithError::new(
             ArithErrorCategory::InvalidInput,
@@ -165,10 +158,9 @@ impl Ratio {
         })
     }
 
-    /// Construct an unreduced ratio between two non-zero single-grain quantities
-    /// (each may be an [`Amount`] or [`Difference`], preserving both signs).
-    ///
-    /// For zero numerators, use [`Ratio::new`] or [`Ratio::rate`] so the intended unit is explicit.
+    /// Construct an unreduced ratio between two single-grain quantities
+    /// (each may be an [`Amount`] or [`Difference`], preserving units—including for zero
+    /// numerators—and both signs).
     pub fn between(
         numerator: impl Into<Difference>,
         denominator: impl Into<Difference>,
@@ -187,14 +179,6 @@ impl Ratio {
                 format!("Ratio denominator ({denominator}) must be a single-grain quantity."),
             ));
         };
-        if numerator.is_zero() {
-            return Err(ArithError::new(
-                ArithErrorCategory::InvalidInput,
-                format!(
-                    "Cannot form Ratio::between with zero numerator over ({denominator}) because zero has no grain. Use Ratio::new(0, {den_count}) or Ratio::rate(0, {den_count}, top_unit, bottom_unit)."
-                ),
-            ));
-        }
         let Some((num_unit, num_count)) = numerator.single_term() else {
             return Err(ArithError::new(
                 ArithErrorCategory::InvalidInput,
@@ -247,12 +231,22 @@ impl Ratio {
 
     fn require_same_units(&self, other: &Self, verb: &str) -> ArithResult<()> {
         if self.top_unit != other.top_unit || self.bottom_unit != other.bottom_unit {
+            let lhs_u = self.format_units();
+            let rhs_u = other.format_units();
+            let lhs_label = if self.top_unit.is_bare() && self.bottom_unit.is_bare() {
+                "dimensionless"
+            } else {
+                &lhs_u
+            };
+            let rhs_label = if other.top_unit.is_bare() && other.bottom_unit.is_bare() {
+                "dimensionless"
+            } else {
+                &rhs_u
+            };
             return Err(ArithError::new(
                 ArithErrorCategory::GrainMismatch,
                 format!(
-                    "Cannot {verb} ratios with different units: \"{}\" and \"{}\".",
-                    self.format_units(),
-                    other.format_units(),
+                    "Cannot {verb} ratios with different units: \"{lhs_label}\" and \"{rhs_label}\"."
                 ),
             ));
         }
@@ -386,13 +380,8 @@ impl Ratio {
 
 impl fmt::Display for Ratio {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.denominator == SignedCount::one() {
-            write!(f, "{}", self.numerator)?;
-            if !self.top_unit.is_bare() && self.bottom_unit.is_bare() {
-                write!(f, "{}", self.top_unit)?;
-            } else if !self.top_unit.is_bare() || !self.bottom_unit.is_bare() {
-                write!(f, " {}", self.format_units())?;
-            }
+        if self.denominator == SignedCount::one() && !self.bottom_unit.is_bare() {
+            write!(f, "{} {}", self.numerator, self.format_units())?;
         } else {
             write!(f, "{}/{}", self.numerator, self.denominator)?;
             if !self.top_unit.is_bare() || !self.bottom_unit.is_bare() {

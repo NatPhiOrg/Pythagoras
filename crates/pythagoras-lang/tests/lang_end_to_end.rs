@@ -337,7 +337,7 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
 
     // 1. All three new Layer 2B flagship examples run, check, compact, and expand cleanly!
     for (filename, expected_checks) in [
-        ("rational_geometry.ptg", 6usize),
+        ("rational_geometry.ptg", 7usize),
         ("algebraic_extensions.ptg", 9usize),
         ("vectors_and_automata.ptg", 8usize),
     ] {
@@ -440,11 +440,27 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
     "#;
     assert_eq!(run_source(type_consistency).unwrap().checks_passed, 7);
 
-    // Cross-type `==` fails with explicit kind names (never `(2) does not equal (2)`).
+    // Cross-type `==` and `!=` fail with clear kind names (preventing silent wrong branches).
     let kind_err = run_source("check simplify (6 / 3) == 2\n").unwrap_err();
     assert!(kind_err
         .to_string()
-        .contains("ratio (2) does not equal amount (2)"));
+        .contains("Cannot compare ratio (2/1) with amount (2)"));
+    let ext_neq_err = run_source("define i as i^2 = -1\ncheck i * i != -1\n").unwrap_err();
+    assert!(ext_neq_err
+        .to_string()
+        .contains("Cannot compare extension (-1 + 0*i) with difference (-1)"));
+    let guard_err =
+        run_source("define i as i^2 = -1\nlet z = i * i + 1\nshow if z != 0 then 1 / z else 42\n")
+            .unwrap_err();
+    assert!(guard_err
+        .to_string()
+        .contains("Cannot compare extension (0 + 0*i) with amount (0)"));
+
+    // same_proportion works inside `if` as well as `check`.
+    let prop_if =
+        run_source("let x = if same_proportion(2 / 4, 1 / 2) then 1 else 0\ncheck x == 1\n")
+            .unwrap();
+    assert_eq!(prop_if.checks_passed, 1);
 
     // 7. Catching the `2i` vs `2 * i` trap, reserved keywords, and duplicate zip vars.
     let glued_ext_err = run_source("define i as i^2 = -1\nlet bad = 3 + 2i\n").unwrap_err();
@@ -452,22 +468,169 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
 
     let reserved_err = run_source("define map(x) = x\n").unwrap_err();
     assert!(reserved_err.to_string().contains("reserved keyword"));
+    let reserved_let = run_source("let map = 11\n").unwrap_err();
+    assert!(reserved_let.to_string().contains("reserved keyword"));
 
     let dup_zip_err =
         run_source("let bad = zip [1, 2], [3, 4] with (x, x) -> x + x\n").unwrap_err();
     assert!(dup_zip_err.to_string().contains("same variable name"));
 
-    // 8. Formatter precedence round-trip preserves `(if ...) + 3` and `(0 to 2) + (0 to 2)`.
+    // 8. Formatter precedence round-trip preserves `(if ...) + 3`, `(0 to 2) + (0 to 2)`,
+    //    `2px * (3px / 4tick)`, and ALL 512 unreduced ratio sums `1/a + (1/b + 1/c)`.
     let prec_src = r#"
         let a = (if 1 == 1 then 2 else 9) + 3
         let b = (0 to 2) + (0 to 2)
+        let c = 2px * (3px / 4tick)
         check a == 5
         check b == [0, 2, 4]
+        check c == 6px^2 / 4tick
     "#;
     let prec_compact = compact_source(prec_src).unwrap();
-    assert_eq!(run_source(&prec_compact).unwrap().checks_passed, 2);
+    assert_eq!(run_source(&prec_compact).unwrap().checks_passed, 3);
     let prec_expand = expand_source(&prec_compact).unwrap();
-    assert_eq!(run_source(&prec_expand).unwrap().checks_passed, 2);
+    assert_eq!(run_source(&prec_expand).unwrap().checks_passed, 3);
+
+    let mut ratio_lines = String::new();
+    for a in 1u64..=8 {
+        for b in 1u64..=8 {
+            for c in 1u64..=8 {
+                ratio_lines.push_str(&format!("show 1 / {a} + (1 / {b} + 1 / {c})\n"));
+            }
+        }
+    }
+    let orig_512 = run_source(&ratio_lines).unwrap().outputs;
+    let compact_512 = compact_source(&ratio_lines).unwrap();
+    let expand_512 = expand_source(&ratio_lines).unwrap();
+    assert_eq!(run_source(&compact_512).unwrap().outputs, orig_512);
+    assert_eq!(run_source(&expand_512).unwrap().outputs, orig_512);
+
+    // 9. Option A zero unit discipline + full 4x4 grid horizontal spread check.
+    let zero_src = r#"
+        let z = 0px
+        check z == 0px
+        check z / 1tick == 0px / 1tick
+        check 0px + 0tick == 0px + 0tick
+        check 0px + (0px + 0tick) == (0px + 0px) + 0tick
+        check (+0px) + (5tick - 5tick) == (0px + 5tick) - 5tick
+    "#;
+    assert_eq!(run_source(zero_src).unwrap().checks_passed, 5);
+    assert!(run_source("let bad = [4, 5][0px]\n").is_err());
+    assert!(run_source("let bad = 0px * 1tick\n").is_err());
+    assert!(run_source("let bad = measure 0tick by 5px\n").is_err());
+    assert!(run_source("check 0px < 0tick\n").is_err());
+
+    let mut grid_src = String::from(
+        "grains { base px }\ndefine spread(p1, p2) {\n  let dx = p2[0] - p1[0]\n  let dy = p2[1] - p1[1]\n  let qx = dx pair dx\n  let qy = dy pair dy\n  qy / (qx + qy)\n}\n",
+    );
+    let mut horiz_checks = 0usize;
+    for x1 in 0..4 {
+        for y1 in 0..4 {
+            for x2 in 0..4 {
+                if x1 != x2 {
+                    let dx = (x2 as i64 - x1 as i64).unsigned_abs();
+                    let qx = dx * dx;
+                    grid_src.push_str(&format!(
+                        "check spread([{x1}px, {y1}px], [{x2}px, {y1}px]) == 0 / {qx}\n"
+                    ));
+                    horiz_checks += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(horiz_checks, 48);
+    assert_eq!(run_source(&grid_src).unwrap().checks_passed, 48);
+
+    // 10. Immutable file `let`, dedicated generator registry, and static validation of unused `define`.
+    let rebind_err = run_source("let k = 2\ndefine f(x) = k * x\nlet k = 4\n").unwrap_err();
+    assert!(rebind_err.to_string().contains("immutable"));
+
+    let clobber_ext = run_source("define i as i^2 = -1\nlet i = 2\n").unwrap_err();
+    assert!(clobber_ext.to_string().contains("generator"));
+
+    // A variable holding an extension does NOT break an unrelated physical grain of the same name.
+    let grain_vs_var = run_source(
+        "grains { base z }\ndefine i as i^2 = -1\nlet z = 1 + i\nlet dist = 2z\ncheck dist == 2z\n",
+    )
+    .unwrap();
+    assert_eq!(grain_vs_var.checks_passed, 1);
+
+    // Unused recursive function and unused typo unit fail immediately on check.
+    assert!(run_source("define unused_rec(x) = unused_rec(x)\n").is_err());
+    assert!(run_source("grains { base x }\ndefine unused_typo(v) = v + 1xy\n").is_err());
+
+    // 11. Prefix word op, `distinct` rejecting `=`, string backslash round-trip, cited proof facts,
+    //     and assumption-independent subproof conflict reporting.
+    let prefix_src = r#"
+        space "Pre\\Test"
+        {
+          kind T
+          symbols:
+            a, nega : T
+          op prefix neg : (T) -> T
+          distinct d: neg(a) != nega
+        }
+        prove (neg(a) != nega) in "Pre\\Test"
+        {
+          1. by d
+          Conclusion: from 1
+        }
+    "#;
+    let pre_exp = expand_source(prefix_src).unwrap();
+    assert!(pre_exp.contains("neg(a) != nega"));
+    assert_eq!(run_source(&pre_exp).unwrap().proofs.len(), 1);
+    let pre_comp = compact_source(&pre_exp).unwrap();
+    assert_eq!(run_source(&pre_comp).unwrap().proofs.len(), 1);
+
+    let bad_distinct =
+        run_source("space \"S\" {\n  kind T\n  symbols:\n    a, b : T\n  distinct bad: a = b\n}\n")
+            .unwrap_err();
+    assert!(bad_distinct
+        .to_string()
+        .contains("must declare a distinctness"));
+
+    let cited_src = r#"
+        prove (0 != 1) in "Grained Arithmetic"
+        {
+          1. by zero_isnt_one
+          2. by add_zero_left (A = 1)
+          Conclusion: from 1
+        }
+    "#;
+    let cited_report = run_source(cited_src).unwrap();
+    assert_eq!(cited_report.proofs[0].cited_steps, vec![1]);
+    assert_eq!(
+        cited_report.proofs[0].cited_facts()[0].format_in(cited_report.proofs[0].proof.space()),
+        "0 != 1"
+    );
+
+    let broken_subproof = r#"
+        space "Broken" starts with "Grained Arithmetic"
+        {
+          rule collapse: 0 = 1
+        }
+        prove ((0 + 1) != 1) in "Broken"
+        {
+          1. by contradiction assuming (0 + 1) = 1
+          {
+            1. by collapse
+            2. by zero_isnt_one
+          }
+          Conclusion: from 1
+        }
+    "#;
+    let broken_report = run_source(broken_subproof).unwrap();
+    assert_eq!(broken_report.contradiction_count(), 1);
+
+    // 12. Flat 1,000-term sum returns a clean error instead of overflowing the stack,
+    //     and a failed first REPL expression does not block a later `grains` block.
+    let flat_sum = format!("let s = {}\n", vec!["1"; 1000].join(" + "));
+    let depth_err = run_source(&flat_sum).unwrap_err();
+    assert!(depth_err.to_string().contains("too many chained or nested"));
+
+    let mut fresh_repl = Session::new().unwrap();
+    assert!(fresh_repl.eval_input("missing_var").is_err());
+    assert!(fresh_repl.eval_input("grains { base px }").is_ok());
+    assert_eq!(fresh_repl.eval_input("3px + 4px").unwrap(), vec!["= 7px"]);
 }
 
 #[test]

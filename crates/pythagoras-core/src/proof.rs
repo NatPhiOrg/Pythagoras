@@ -282,6 +282,8 @@ pub struct VerifiedStep {
     fact: Fact,
     reason: String,
     sub_steps: Vec<VerifiedStep>,
+    uses_assumption: bool,
+    has_independent_conflict: bool,
 }
 
 impl VerifiedStep {
@@ -303,6 +305,12 @@ impl VerifiedStep {
     /// Inner verified steps for a [`Step::ProveDistinct`] subproof (empty for ordinary steps).
     pub fn sub_steps(&self) -> &[VerifiedStep] {
         &self.sub_steps
+    }
+
+    /// Returns `true` if a [`Step::ProveDistinct`] subproof derived a contradiction
+    /// without relying on its temporary assumption (indicating conflicting space rules).
+    pub fn has_independent_conflict(&self) -> bool {
+        self.has_independent_conflict
     }
 }
 
@@ -356,10 +364,11 @@ impl VerifiedProof {
     }
 
     /// Returns `true` if this proof contains any explicit contradiction,
-    /// any direct self-contradiction (`X != X`), or any conflicting `A = B`
-    /// and `A != B` pair.
+    /// any direct self-contradiction (`X != X`), any conflicting `A = B`
+    /// and `A != B` pair, or any contradiction subproof whose conflict
+    /// did not depend on its temporary assumption.
     pub fn has_contradiction(&self) -> bool {
-        has_any_contradiction(&self.steps)
+        has_any_contradiction(&self.steps) || self.steps.iter().any(|s| s.has_independent_conflict)
     }
 
     /// Returns every step in this proof that explicitly recorded [`Fact::Contradiction`].
@@ -439,6 +448,43 @@ fn has_any_contradiction(steps: &[VerifiedStep]) -> bool {
     false
 }
 
+fn has_assumption_independent_conflict(steps: &[VerifiedStep]) -> bool {
+    for step in steps {
+        if step.has_independent_conflict {
+            return true;
+        }
+        if !step.uses_assumption && (step.fact.is_contradiction() || is_self_distinct(&step.fact)) {
+            return true;
+        }
+    }
+    for eq_step in steps {
+        if !eq_step.uses_assumption && matches!(eq_step.fact, Fact::Equal { .. }) {
+            for neq_step in steps {
+                if !neq_step.uses_assumption
+                    && equal_conflicts_distinct(&eq_step.fact, &neq_step.fact)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn step_uses_assumption(
+    assumption: Option<&VerifiedStep>,
+    verified: &[VerifiedStep],
+    step_num: usize,
+) -> bool {
+    if step_num == 0 {
+        assumption.is_some()
+    } else {
+        verified
+            .get(step_num.saturating_sub(1))
+            .is_some_and(|s| s.uses_assumption)
+    }
+}
+
 fn contradiction_warnings(steps: &[VerifiedStep]) -> Vec<String> {
     let mut warnings = Vec::new();
     let explicit: Vec<String> = steps
@@ -488,6 +534,15 @@ fn contradiction_warnings(steps: &[VerifiedStep]) -> Vec<String> {
                     }
                 }
             }
+        }
+    }
+
+    for step in steps {
+        if step.has_independent_conflict {
+            warnings.push(format!(
+                "step {}'s contradiction subproof derived a conflict without using its assumption (the space's own rules contradict each other)",
+                step.step_number
+            ));
         }
     }
     warnings
@@ -731,7 +786,32 @@ fn verify_steps(
     let mut verified_steps: Vec<VerifiedStep> = Vec::with_capacity(steps.len());
     for step in steps {
         let step_num = verified_steps.len().saturating_add(1);
+        let uses_assumption = match step {
+            Step::Same(_)
+            | Step::SameStructure { .. }
+            | Step::DifferentStructure { .. }
+            | Step::ProveDistinct { .. } => false,
+            Step::Flip(prev) => step_uses_assumption(assumption, &verified_steps, *prev),
+            Step::Chain(a, b) => {
+                step_uses_assumption(assumption, &verified_steps, *a)
+                    || step_uses_assumption(assumption, &verified_steps, *b)
+            }
+            Step::Replace { steps: refs, .. }
+            | Step::ByRule {
+                because_of: refs, ..
+            } => refs
+                .iter()
+                .any(|&r| step_uses_assumption(assumption, &verified_steps, r)),
+            Step::Contradiction {
+                equal_step,
+                distinct_step,
+            } => {
+                step_uses_assumption(assumption, &verified_steps, *equal_step)
+                    || step_uses_assumption(assumption, &verified_steps, *distinct_step)
+            }
+        };
         let mut sub_steps = Vec::new();
+        let mut has_independent_conflict = false;
         let (fact, reason) = match step {
             Step::Same(expr) => {
                 let kind = space
@@ -1123,6 +1203,8 @@ fn verify_steps(
                     },
                     reason: "by temporary assumption".to_string(),
                     sub_steps: Vec::new(),
+                    uses_assumption: true,
+                    has_independent_conflict: false,
                 };
                 let derived = verify_steps(space, proof_vars, steps, Some(&temp_assumption))
                     .map_err(|e| e.at_step(step_num))?;
@@ -1140,6 +1222,8 @@ fn verify_steps(
                     )
                     .at_step(step_num));
                 }
+                has_independent_conflict =
+                    has_assumption_independent_conflict(combined.get(1..).unwrap_or(&[]));
                 sub_steps = combined;
                 (
                     Fact::Distinct {
@@ -1161,6 +1245,8 @@ fn verify_steps(
             fact,
             reason,
             sub_steps,
+            uses_assumption,
+            has_independent_conflict,
         });
     }
 

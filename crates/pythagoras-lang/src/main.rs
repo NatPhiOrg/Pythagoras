@@ -60,6 +60,28 @@ fn brace_balance(text: &str) -> (i64, bool) {
     (depth, saw_brace)
 }
 
+fn first_line_without_comment(buffer: &str) -> &str {
+    let first_line = buffer.lines().next().unwrap_or("");
+    let mut in_str = false;
+    let mut escaped = false;
+    for (idx, ch) in first_line.char_indices() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+        } else if ch == '"' {
+            in_str = true;
+        } else if ch == '#' {
+            return first_line.get(..idx).unwrap_or("").trim();
+        }
+    }
+    first_line.trim()
+}
+
 fn needs_more_input(buffer: &str) -> bool {
     let (depth, saw_brace) = brace_balance(buffer);
     if depth > 0 {
@@ -68,7 +90,7 @@ fn needs_more_input(buffer: &str) -> bool {
     if saw_brace {
         return false;
     }
-    let first = buffer.trim_start();
+    let first = first_line_without_comment(buffer);
     first == "grains"
         || first.starts_with("space ")
         || first.starts_with("prove ")
@@ -102,6 +124,10 @@ fn run_repl() -> ExitCode {
 
         let Some(Ok(line)) = lines.next() else {
             println!();
+            if !buffer.trim().is_empty() {
+                eprintln!("Error: unexpected end of input.");
+                return ExitCode::FAILURE;
+            }
             break;
         };
         let trimmed = line.trim();
@@ -177,8 +203,8 @@ fn main() -> ExitCode {
                         for line in &report.outputs {
                             println!("{line}");
                         }
-                        for proof in &report.proofs {
-                            println!("{}", proof.render());
+                        for checked in &report.proofs {
+                            println!("{}", checked.proof.render());
                         }
                     }
                     let conflicts = report.contradiction_count();

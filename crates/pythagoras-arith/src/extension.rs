@@ -165,16 +165,24 @@ impl AlgebraicExt {
 
     /// Exact division `(a + b*t) / (c + d*t) = (a + b*t)(c - d*t) / (c^2 - k*d^2)`.
     ///
-    /// Fails cleanly with [`ArithErrorCategory::DivisionByZero`] when the divisor's
-    /// determinant `c^2 - k*d^2` is zero (for example dividing by `3*eps` when `eps^2 = 0`).
+    /// Fails cleanly with [`ArithErrorCategory::DivisionByZero`] when `other` is zero
+    /// (`0 + 0*t`), and with [`ArithErrorCategory::NonInvertible`] when `other` is
+    /// non-zero yet has zero determinant `c^2 - k*d^2` (for example `3*eps` when
+    /// `eps^2 = 0`, or `1 + t` when `t^2 = 1`).
     pub fn divide(&self, other: &Self) -> ArithResult<Self> {
         self.require_compatible(other, "divide")?;
         let det = other.determinant()?;
         if det.is_zero() {
+            if other.base.is_zero() && other.coeff.is_zero() {
+                return Err(ArithError::new(
+                    ArithErrorCategory::DivisionByZero,
+                    format!("Cannot divide by zero ({other})."),
+                ));
+            }
             return Err(ArithError::new(
-                ArithErrorCategory::DivisionByZero,
+                ArithErrorCategory::NonInvertible,
                 format!(
-                    "Cannot divide by ({other}) because its determinant (c^2 - k*d^2) is zero."
+                    "Cannot divide by non-invertible ({other}): its determinant (c^2 - k*d^2) is zero."
                 ),
             ));
         }
@@ -188,10 +196,18 @@ fn is_unit_ratio(r: &Ratio) -> bool {
     *r.denominator() == SignedCount::one() && *r.numerator() == SignedCount::one()
 }
 
+fn fmt_ext_ratio(r: &Ratio) -> String {
+    if *r.denominator() == SignedCount::one() {
+        r.numerator().to_string()
+    } else {
+        r.to_string()
+    }
+}
+
 impl fmt::Display for AlgebraicExt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.coeff.is_zero() {
-            return write!(f, "{} + 0*{}", self.base, self.symbol);
+            return write!(f, "{} + 0*{}", fmt_ext_ratio(&self.base), self.symbol);
         }
         if self.base.is_zero() {
             if is_unit_ratio(&self.coeff) {
@@ -200,19 +216,25 @@ impl fmt::Display for AlgebraicExt {
             if is_unit_ratio(&self.coeff.negate()) {
                 return write!(f, "-{}", self.symbol);
             }
-            return write!(f, "{}*{}", self.coeff, self.symbol);
+            return write!(f, "{}*{}", fmt_ext_ratio(&self.coeff), self.symbol);
         }
+        let base_s = fmt_ext_ratio(&self.base);
         if self.coeff.numerator().is_negative() {
             let pos = self.coeff.negate();
             if is_unit_ratio(&pos) {
-                write!(f, "{} - {}", self.base, self.symbol)
+                write!(f, "{base_s} - {}", self.symbol)
             } else {
-                write!(f, "{} - {}*{}", self.base, pos, self.symbol)
+                write!(f, "{base_s} - {}*{}", fmt_ext_ratio(&pos), self.symbol)
             }
         } else if is_unit_ratio(&self.coeff) {
-            write!(f, "{} + {}", self.base, self.symbol)
+            write!(f, "{base_s} + {}", self.symbol)
         } else {
-            write!(f, "{} + {}*{}", self.base, self.coeff, self.symbol)
+            write!(
+                f,
+                "{base_s} + {}*{}",
+                fmt_ext_ratio(&self.coeff),
+                self.symbol
+            )
         }
     }
 }

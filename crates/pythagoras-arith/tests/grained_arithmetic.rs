@@ -78,8 +78,44 @@ fn amounts_differences_and_directions_keep_grains_distinct() {
     assert_eq!(down.direction(), Some(Direction::Down));
 
     let same = four_a.difference(&four_a);
-    assert_eq!(same.to_string(), "0");
+    assert_eq!(same.to_string(), "0a");
     assert_eq!(same.direction(), Some(Direction::Same));
+
+    // Option A: every zero preserves its grain (including multi-grain zeros and sums).
+    let zero_px = Amount::grain(0u64, "px").unwrap();
+    let zero_tick = Amount::grain(0u64, "tick").unwrap();
+    let five_tick = Amount::grain(5u64, "tick").unwrap();
+    assert_eq!(zero_px.to_string(), "0px");
+    assert_ne!(zero_px, Amount::zero());
+    assert_ne!(zero_px, zero_tick);
+    assert_eq!(zero_px.add(&zero_px), zero_px);
+    assert_eq!(zero_px.add(&zero_tick).to_string(), "0px + 0tick");
+    assert_eq!(
+        zero_px.add(&zero_px.add(&zero_tick)),
+        zero_px.add(&zero_px).add(&zero_tick)
+    );
+    assert_eq!(zero_px.add(&five_tick).to_string(), "0px + 5tick");
+    assert_eq!(
+        zero_px.add(&five_tick).difference(&five_tick),
+        Difference::from(&zero_px).add(&five_tick.difference(&five_tick))
+    );
+    assert_eq!(zero_px.pair(&zero_px).unwrap().to_string(), "0px^2");
+    assert_eq!(
+        Difference::grain(-3i64, "px")
+            .unwrap()
+            .pair(&Difference::grain(-3i64, "px").unwrap())
+            .unwrap()
+            .to_string(),
+        "+9px^2"
+    );
+    assert_eq!(
+        Difference::grain(-3i64, "px")
+            .unwrap()
+            .pair(&Difference::grain(4i64, "tick").unwrap())
+            .unwrap()
+            .to_string(),
+        "-12px·tick"
+    );
 
     // Componentwise Direction: all-up -> Up, all-down -> Down, opposing -> None.
     let both_up = Difference::grain(2i64, "a")
@@ -316,19 +352,61 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     let distance = speed.mul(&duration).unwrap();
     assert_eq!(distance.to_string(), "470/10 px");
     let (clean_dist, factor) = distance.simplify();
-    assert_eq!(clean_dist.to_string(), "47px");
+    assert_eq!(clean_dist.to_string(), "47/1 px");
     assert_eq!(factor, Count::from(10u64));
 
     let accel = speed.divide(&duration).unwrap();
     assert_eq!(accel.to_string(), "47/100 px/tick^2");
 
-    // Zero numerator in Ratio::between fails clearly; Ratio::rate states zero speed cleanly.
-    let err = Ratio::between(Amount::zero(), Amount::grain(10u64, "tick").unwrap()).unwrap_err();
-    assert_eq!(err.category, ArithErrorCategory::InvalidInput);
-    assert!(err.to_string().contains("Ratio::rate"));
+    // Typed zeros carry their exact units directly through Ratio::between.
+    let zero_px_speed = Ratio::between(
+        Amount::grain(0u64, "px").unwrap(),
+        Amount::grain(10u64, "tick").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(zero_px_speed.to_string(), "0/10 px/tick");
+    assert_eq!(
+        zero_px_speed.add(&speed).unwrap().to_string(),
+        "47/10 px/tick"
+    );
+    let horiz_spread = Ratio::between(
+        Amount::of(0u64, px.pow(2).unwrap()),
+        Amount::of(9u64, px.pow(2).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(horiz_spread.to_string(), "0/9");
+    let multi_zero = Amount::grain(0u64, "px")
+        .unwrap()
+        .add(&Amount::grain(0u64, "tick").unwrap());
+    assert_eq!(
+        Ratio::between(multi_zero, Amount::grain(10u64, "tick").unwrap())
+            .unwrap_err()
+            .category,
+        ArithErrorCategory::InvalidInput
+    );
+    // Dimensionless unit-mismatch error says "dimensionless", never empty quotes.
+    let dim_err = Ratio::new(1i64, 2i64)
+        .unwrap()
+        .add(&Ratio::rate(1i64, 1i64, px, Unit::bare()).unwrap())
+        .unwrap_err();
+    assert!(dim_err.to_string().contains("\"dimensionless\""));
 
-    let zero_speed = Ratio::rate(0i64, 10u64, px, tick).unwrap();
-    assert_eq!(zero_speed.add(&speed).unwrap().to_string(), "47/10 px/tick");
+    // Measuring a zero of the wrong grain fails with GrainMismatch.
+    assert_eq!(
+        measure(
+            Amount::grain(0u64, "tick").unwrap(),
+            &Amount::grain(5u64, "px").unwrap()
+        )
+        .unwrap_err()
+        .category,
+        ArithErrorCategory::GrainMismatch
+    );
+    let zero_meas = measure(
+        Amount::grain(0u64, "px").unwrap(),
+        &Amount::grain(5u64, "px").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(zero_meas.remainder().to_string(), "0px");
 
     // Negative denominators preserve directional sign losslessly until explicit simplify().
     let neg_den = Ratio::between(
@@ -426,7 +504,7 @@ fn finite_2d_algebraic_extensions_cover_complex_dual_and_pell_operators() {
     assert_eq!(four_plus_eps.to_string(), "4 + eps");
     let squared = four_plus_eps.mul(&four_plus_eps).unwrap();
     assert_eq!(squared.to_string(), "16 + 8*eps");
-    // Dividing by pure nilpotent (0 + 3*eps) fails cleanly (determinant = 0).
+    // Dividing by pure nilpotent (0 + 3*eps) fails with NonInvertible (distinct from DivisionByZero).
     let zero_det = AlgebraicExt::new(
         "eps",
         0i64,
@@ -436,6 +514,17 @@ fn finite_2d_algebraic_extensions_cover_complex_dual_and_pell_operators() {
     .unwrap();
     assert_eq!(
         squared.divide(&zero_det).unwrap_err().category,
+        ArithErrorCategory::NonInvertible
+    );
+    let true_zero = AlgebraicExt::new(
+        "eps",
+        0i64,
+        Ratio::new(0i64, 1i64).unwrap(),
+        Ratio::new(0i64, 1i64).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        squared.divide(&true_zero).unwrap_err().category,
         ArithErrorCategory::DivisionByZero
     );
 
@@ -447,7 +536,7 @@ fn finite_2d_algebraic_extensions_cover_complex_dual_and_pell_operators() {
         Ratio::new(2i64, 1i64).unwrap(),
     )
     .unwrap();
-    assert_eq!(pell.determinant().unwrap().to_string(), "1");
+    assert_eq!(pell.determinant().unwrap().to_string(), "1/1");
     assert_eq!(Count::from(42u64).to_usize(), Some(42));
     assert_eq!(Count::zero().to_usize(), Some(0));
 
@@ -461,7 +550,8 @@ fn finite_2d_algebraic_extensions_cover_complex_dual_and_pell_operators() {
 #[test]
 fn bounded_repetition_runs_finite_steps_including_discrete_tick_evolution() {
     let four_px = Amount::grain(4u64, "px").unwrap();
-    let repeated = repeat(&Count::from(3u64), Amount::zero(), |acc| acc.add(&four_px));
+    let zero_px = Amount::grain(0u64, "px").unwrap();
+    let repeated = repeat(&Count::from(3u64), zero_px, |acc| acc.add(&four_px));
     assert_eq!(repeated, four_px.scale(&Count::from(3u64)));
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -472,7 +562,7 @@ fn bounded_repetition_runs_finite_steps_including_discrete_tick_evolution() {
 
     let one_tick = Amount::grain(1u64, "tick").unwrap();
     let t0 = Moment {
-        tick: Amount::zero(),
+        tick: Amount::grain(0u64, "tick").unwrap(),
         horizontal: true,
     };
     let t2 = repeat(&Count::from(2u64), t0.clone(), |m| Moment {

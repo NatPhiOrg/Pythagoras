@@ -5,16 +5,25 @@ use std::collections::BTreeMap;
 use pythagoras_core::Notation;
 
 use crate::ast::{
-    ArithExpr, CheckExpr, ConclusionItem, CondExpr, GrainDecl, NumberedStep, Program, ProofClaim,
-    ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceExpr, SpaceItem, StepRef, Stmt,
+    ArithExpr, ConclusionItem, CondExpr, GrainDecl, NumberedStep, Program, ProofClaim, ProofDecl,
+    ProofReason, SpaceClaim, SpaceDecl, SpaceExpr, SpaceItem, StepRef, Stmt,
 };
 use crate::error::{LangError, LangResult};
 use crate::lexer::{lex, Token, TokenKind};
 
+/// Maximum expression tree depth (both nesting and long flat operator chains)
+/// allowed during parsing so runaway inputs return a clean error instead of
+/// overflowing the call stack.
+const MAX_EXPR_DEPTH: usize = 256;
+
 /// Parse a complete `.ptg` source string into a [`Program`].
 pub fn parse(source: &str) -> LangResult<Program> {
     let tokens = lex(source)?;
-    let mut parser = Parser { tokens, pos: 0 };
+    let mut parser = Parser {
+        tokens,
+        pos: 0,
+        expr_depth: 0,
+    };
     parser.parse_program()
 }
 
@@ -28,7 +37,11 @@ pub(crate) enum ReplInput {
 /// Parse one interactive REPL snippet as statements or as a bare arithmetic expression.
 pub(crate) fn parse_repl_input(source: &str) -> LangResult<ReplInput> {
     let tokens = lex(source)?;
-    let mut parser = Parser { tokens, pos: 0 };
+    let mut parser = Parser {
+        tokens,
+        pos: 0,
+        expr_depth: 0,
+    };
     parser.skip_newlines();
     if matches!(parser.peek().kind, TokenKind::Eof) {
         return Ok(ReplInput::Program(Program {
@@ -112,9 +125,33 @@ fn is_reserved_word(word: &str) -> bool {
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    expr_depth: usize,
 }
 
 impl Parser {
+    fn check_expr_depth(&self, line: usize, extra: usize) -> LangResult<()> {
+        if self.expr_depth.saturating_add(extra) > MAX_EXPR_DEPTH {
+            return Err(LangError::at(
+                line,
+                format!(
+                    "Expression has too many chained or nested operations (limit: {MAX_EXPR_DEPTH}). Break long expressions into smaller `let` steps."
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn expect_binding_name(&mut self, what: &str) -> LangResult<String> {
+        let line = self.line();
+        let name = self.expect_ident(what)?;
+        if is_reserved_word(&name) {
+            return Err(LangError::at(
+                line,
+                format!("Cannot use reserved keyword \"{name}\" as {what}."),
+            ));
+        }
+        Ok(name)
+    }
     fn peek(&self) -> &Token {
         self.peek_at(0)
     }
@@ -245,7 +282,7 @@ impl Parser {
             return self.parse_grains_block(line);
         }
         if self.consume_word("let") {
-            let name = self.expect_ident("variable name after \"let\"")?;
+            let name = self.expect_binding_name("variable name after \"let\"")?;
             self.expect_token(TokenKind::Eq, "'='")?;
             let expr = self.parse_arith_expr()?;
             self.expect_stmt_end()?;
@@ -260,7 +297,7 @@ impl Parser {
             return Ok(Stmt::Show { line, expr });
         }
         if self.consume_word("check") {
-            let check = self.parse_check_expr()?;
+            let check = self.parse_cond_expr()?;
             self.expect_stmt_end()?;
             return Ok(Stmt::Check { line, check });
         }
@@ -280,19 +317,13 @@ impl Parser {
     }
 
     fn parse_define(&mut self, line: usize) -> LangResult<Stmt> {
-        let name = self.expect_ident("name after \"define\"")?;
-        if is_reserved_word(&name) {
-            return Err(LangError::at(
-                line,
-                format!("Cannot use reserved keyword \"{name}\" as a defined name."),
-            ));
-        }
+        let name = self.expect_binding_name("defined name")?;
         if matches!(self.peek().kind, TokenKind::LParen) {
             self.advance();
             let mut params = Vec::new();
             if !matches!(self.peek().kind, TokenKind::RParen) {
                 loop {
-                    let param = self.expect_ident("parameter name")?;
+                    let param = self.expect_binding_name("parameter name")?;
                     if params.contains(&param) {
                         return Err(LangError::at(
                             line,
@@ -327,7 +358,7 @@ impl Parser {
             let mut locals = Vec::new();
             while self.consume_word("let") {
                 let lline = self.line();
-                let lname = self.expect_ident("local variable name")?;
+                let lname = self.expect_binding_name("local variable name")?;
                 self.expect_token(TokenKind::Eq, "'='")?;
                 let lexpr = self.parse_arith_expr()?;
                 self.expect_stmt_end()?;
@@ -502,19 +533,15 @@ impl Parser {
     // Check & Arithmetic expressions
     // -------------------------------------------------------------------------
 
-    fn parse_check_expr(&mut self) -> LangResult<CheckExpr> {
+    fn parse_cond_expr(&mut self) -> LangResult<CondExpr> {
         if self.consume_word("same_proportion") {
             self.expect_token(TokenKind::LParen, "'(' after \"same_proportion\"")?;
             let left = self.parse_arith_expr()?;
             self.expect_token(TokenKind::Comma, "','")?;
             let right = self.parse_arith_expr()?;
             self.expect_token(TokenKind::RParen, "')'")?;
-            return Ok(CheckExpr::SameProportion(left, right));
+            return Ok(CondExpr::SameProportion(left, right));
         }
-        Ok(CheckExpr::Compare(self.parse_cond_expr()?))
-    }
-
-    fn parse_cond_expr(&mut self) -> LangResult<CondExpr> {
         let left = self.parse_arith_expr()?;
         let tok = self.advance();
         match tok.kind {
@@ -533,6 +560,14 @@ impl Parser {
 
     fn parse_arith_expr(&mut self) -> LangResult<ArithExpr> {
         let line = self.line();
+        self.check_expr_depth(line, 1)?;
+        self.expr_depth = self.expr_depth.saturating_add(1);
+        let res = self.parse_arith_expr_inner(line);
+        self.expr_depth = self.expr_depth.saturating_sub(1);
+        res
+    }
+
+    fn parse_arith_expr_inner(&mut self, line: usize) -> LangResult<ArithExpr> {
         if self.consume_word("if") {
             let cond = self.parse_cond_expr()?;
             self.skip_newlines();
@@ -576,7 +611,7 @@ impl Parser {
             self.expect_word("from")?;
             let start = self.parse_arith_expr()?;
             self.expect_word("with")?;
-            let var = self.expect_ident("loop variable name")?;
+            let var = self.expect_binding_name("loop variable name")?;
             self.expect_token(TokenKind::Arrow, "'->'")?;
             self.skip_newlines();
             let body = self.parse_arith_expr()?;
@@ -591,7 +626,7 @@ impl Parser {
         if self.consume_word("map") {
             let list = self.parse_arith_range()?;
             self.expect_word("with")?;
-            let var = self.expect_ident("element variable name")?;
+            let var = self.expect_binding_name("element variable name")?;
             self.expect_token(TokenKind::Arrow, "'->'")?;
             self.skip_newlines();
             let body = self.parse_arith_expr()?;
@@ -611,9 +646,9 @@ impl Parser {
             if grouped {
                 self.advance();
             }
-            let left_var = self.expect_ident("first zip variable")?;
+            let left_var = self.expect_binding_name("first zip variable")?;
             self.expect_token(TokenKind::Comma, "','")?;
-            let right_var = self.expect_ident("second zip variable")?;
+            let right_var = self.expect_binding_name("second zip variable")?;
             if left_var == right_var {
                 return Err(LangError::at(
                     line,
@@ -656,9 +691,12 @@ impl Parser {
 
     fn parse_arith_add(&mut self) -> LangResult<ArithExpr> {
         let mut expr = self.parse_arith_mul()?;
+        let mut chain = 0usize;
         loop {
             let line = self.line();
             if matches!(self.peek().kind, TokenKind::Plus) {
+                chain = chain.saturating_add(1);
+                self.check_expr_depth(line, chain)?;
                 self.advance();
                 let right = self.parse_arith_mul()?;
                 expr = ArithExpr::Add {
@@ -667,6 +705,8 @@ impl Parser {
                     right: Box::new(right),
                 };
             } else if matches!(self.peek().kind, TokenKind::Minus) {
+                chain = chain.saturating_add(1);
+                self.check_expr_depth(line, chain)?;
                 self.advance();
                 let right = self.parse_arith_mul()?;
                 expr = ArithExpr::Sub {
@@ -683,9 +723,12 @@ impl Parser {
 
     fn parse_arith_mul(&mut self) -> LangResult<ArithExpr> {
         let mut expr = self.parse_arith_unary()?;
+        let mut chain = 0usize;
         loop {
             let line = self.line();
             if matches!(self.peek().kind, TokenKind::Star) {
+                chain = chain.saturating_add(1);
+                self.check_expr_depth(line, chain)?;
                 self.advance();
                 let right = self.parse_arith_unary()?;
                 expr = ArithExpr::Mul {
@@ -694,6 +737,8 @@ impl Parser {
                     right: Box::new(right),
                 };
             } else if matches!(self.peek().kind, TokenKind::Slash) {
+                chain = chain.saturating_add(1);
+                self.check_expr_depth(line, chain)?;
                 self.advance();
                 let right = self.parse_arith_unary()?;
                 expr = ArithExpr::Div {
@@ -702,6 +747,8 @@ impl Parser {
                     right: Box::new(right),
                 };
             } else if self.consume_word("pair") {
+                chain = chain.saturating_add(1);
+                self.check_expr_depth(line, chain)?;
                 let right = self.parse_arith_unary()?;
                 expr = ArithExpr::Pair {
                     line,
@@ -717,6 +764,14 @@ impl Parser {
 
     fn parse_arith_unary(&mut self) -> LangResult<ArithExpr> {
         let line = self.line();
+        self.check_expr_depth(line, 1)?;
+        self.expr_depth = self.expr_depth.saturating_add(1);
+        let res = self.parse_arith_unary_inner(line);
+        self.expr_depth = self.expr_depth.saturating_sub(1);
+        res
+    }
+
+    fn parse_arith_unary_inner(&mut self, line: usize) -> LangResult<ArithExpr> {
         if matches!(self.peek().kind, TokenKind::Plus) {
             self.advance();
             let inner = self.parse_arith_unary()?;
@@ -940,8 +995,10 @@ impl Parser {
                     inputs,
                     output,
                 });
-            } else if self.consume_word("rule") || self.consume_word("distinct") {
-                items.push(self.parse_space_rule(iline)?);
+            } else if self.consume_word("rule") {
+                items.push(self.parse_space_rule(iline, false)?);
+            } else if self.consume_word("distinct") {
+                items.push(self.parse_space_rule(iline, true)?);
             } else {
                 return Err(LangError::at(
                     iline,
@@ -970,7 +1027,7 @@ impl Parser {
         )
     }
 
-    fn parse_space_rule(&mut self, line: usize) -> LangResult<SpaceItem> {
+    fn parse_space_rule(&mut self, line: usize, must_be_distinct: bool) -> LangResult<SpaceItem> {
         let name = self.expect_ident("rule name")?;
         let vars = if matches!(self.peek().kind, TokenKind::LParen) {
             self.parse_typed_var_list()?
@@ -998,6 +1055,14 @@ impl Parser {
         } else {
             (Vec::new(), self.parse_space_claim(false)?)
         };
+        if must_be_distinct && !matches!(conclusion, SpaceClaim::Distinct(_, _)) {
+            return Err(LangError::at(
+                line,
+                format!(
+                    "`distinct {name}` must declare a distinctness (`!=`), not an equality (`=`). Use `rule {name}` for equalities."
+                ),
+            ));
+        }
         self.expect_stmt_end()?;
         Ok(SpaceItem::Rule {
             line,

@@ -64,8 +64,8 @@ pub enum Stmt {
     Check {
         /// 1-based source line.
         line: usize,
-        /// Checked relation.
-        check: CheckExpr,
+        /// Checked condition.
+        check: CondExpr,
     },
     /// A zero-law algebraic `space "Name" [ ... ]` declaration.
     Space(SpaceDecl),
@@ -96,7 +96,7 @@ pub enum GrainDecl {
     },
 }
 
-/// An exact comparison used inside `if <cond> then ... else ...` and `check`.
+/// An exact comparison or proportion test used inside `if <cond> then ... else ...` and `check`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CondExpr {
     /// `left == right`
@@ -111,13 +111,6 @@ pub enum CondExpr {
     Greater(ArithExpr, ArithExpr),
     /// `left >= right`
     GreaterEq(ArithExpr, ArithExpr),
-}
-
-/// An exact assertion inside `check ...`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CheckExpr {
-    /// A comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`).
-    Compare(CondExpr),
     /// `same_proportion(left, right)`
     SameProportion(ArithExpr, ArithExpr),
 }

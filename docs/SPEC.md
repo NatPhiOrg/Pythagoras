@@ -89,14 +89,15 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
 
 ### 3.3 Amount, Difference & Direction
 - **`Direction`** is the three-way outcome `Down`, `Same`, or `Up`.
-- **`Amount`** is a strictly non-negative multi-grain quantity (`7a`, `1a + 1b`, `12px^2`, or `0`):
-  - **Combination (`+`):** Matching grains add directly (`3a + 4a = 7a`); different grains stay distinct (`1a + 1b = 1a + 1b`).
-  - **Directed Difference (`-`):** Always returns a lossless `Difference` (`5a - 4a = +1a`, `4a - 5a = -1a`, `1b - 1a = -1a + 1b`)—never clamping to zero.
-  - **Scaling (`scale`):** Repeats an amount by a pure `Count` (`3 × 4px = 12px`).
-  - **Pairing (`pair`):** Multiplies counts and pairs units (`3px` paired with `4px` gives `12px^2`).
-- **`Difference`** is a signed per-grain directed change (`+1a`, `-1a`, `0`, `-1a + 1b`):
-  - `direction()` returns `Some(Same)` for zero, `Some(Up)` when every present grain moved upward (`+2a + 3b`), `Some(Down)` when every present grain moved downward (`-2a - 3b`), and `None` when grains moved in opposing directions (`+2a - 3b`); per-grain directions are available via `direction_of`.
-  - `Amount::apply(diff)` applies a `Difference` to an `Amount`, succeeding when every grain stays non-negative and failing cleanly otherwise.
+- **`Amount`** is a strictly non-negative multi-grain quantity (`0`, `0px`, `7a`, `1a + 1b`, `12px^2`):
+  - **Every quantity—including zero—keeps its explicit grain:** `0px` stays `0px`, `0px + 0tick` stays `0px + 0tick`, and bare `0` stays dimensionless `0`.
+  - **Combination (`+`):** Matching grains add directly (`3a + 4a = 7a`, `0px + 5px = 5px`); different grains stay distinct (`1a + 1b = 1a + 1b`, `0px + 5tick = 0px + 5tick`).
+  - **Directed Difference (`-`):** Always returns a lossless `Difference` (`5a - 4a = +1a`, `4a - 5a = -1a`, `4a - 4a = 0a`, `1b - 1a = -1a + 1b`)—never clamping to zero or stripping units.
+  - **Scaling (`scale`):** Repeats an amount by a pure `Count` (`3 × 4px = 12px`, `0 × 4px = 0px`).
+  - **Pairing (`pair`):** Multiplies counts and pairs units (`3px` paired with `4px` gives `12px^2`; `0px` paired with `0px` gives `0px^2`).
+- **`Difference`** is a signed per-grain directed change (`0`, `0px`, `+1a`, `-1a`, `-1a + 1b`), supporting addition, subtraction, scaling, and bilinear pairing (`(-3px) pair (-3px) = +9px^2`):
+  - `direction()` returns `Some(Same)` when every present grain is zero, `Some(Up)` when every non-zero grain moved upward (`+2a + 3b`), `Some(Down)` when every non-zero grain moved downward (`-2a - 3b`), and `None` when grains moved in opposing directions (`+2a - 3b`); per-grain directions are available via `direction_of`.
+  - `Amount::apply(diff)` applies a `Difference` to an `Amount`, preserving units and succeeding when every grain stays non-negative and failing cleanly otherwise.
 - *(Algebraic note: over independent base grains `G`, `Amount` forms the polynomial semiring `N[G]` and `Difference` forms the signed polynomial ring `Z[G]`, where `GrainTable` resolution is an exact substitution preserving `+`, `-`, and `pair`.)*
 
 ### 3.4 Exact Measurement, Unreduced Ratios & Bounded Repetition
@@ -107,7 +108,7 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
   - Refining every grain through a `GrainTable` keeps `steps` identical and scales `remainder` by the complete unit's multiplier (`cm -> mm` scales by `10`; `cm^2 -> mm^2` scales by `100`).
 - **`Ratio`** represents an exact **unreduced** pair `numerator / denominator` (`denominator != 0`) carrying top and bottom `Unit`s (for example `20/40`, `47/10`, `47/10 px/tick`, `10/-5 px/tick`):
   - Matching top and bottom unit factors cancel (`mm / mm` becomes dimensionless), while neither common numeric factors nor negative denominator signs are silently altered (`20/40` stays `20/40`; `10/-5` stays `10/-5`).
-  - Under stored equality (`==`), ratios with different unreduced denominators or signs—such as `8/6` and `16/12`, `20/40` and `1/2`, or `10/-5` and `-10/5`—are genuinely distinct; they only become identical after an explicit `simplify()` step (which reduces common numeric factors, normalizes negative denominators, and returns `(reduced_ratio, dropped_factor)`). Proportional comparison (`same_proportion` and `compare_proportion`) checks `A × D` against `C × B` directly (accounting for denominator sign) without altering either ratio.
+  - Under stored equality (`==`), ratios with different unreduced denominators or signs—such as `8/6` and `16/12`, `20/40` and `1/2`, or `10/-5` and `-10/5`—are genuinely distinct; they only become identical after an explicit `simplify()` step (which reduces common numeric factors, normalizes negative denominators, and returns `(reduced_ratio, dropped_factor)`). Proportional comparison (`same_proportion` and `compare_proportion`) checks `A × D` against `C × B` directly (accounting for denominator sign) without altering either ratio. Under a `GrainTable`, a dimensionless ratio like `1cm / 2cm` resolves to `10/20` (proportion survives; raw unreduced pair scales by the unit multiplier).
 - **`repeat(times, initial, step_fn)`** runs a finite transition `times` steps, guaranteeing termination whenever `step_fn` terminates.
 - **`AlgebraicExt`** constructs exact finite 2D algebraic extensions `base + coeff * symbol` obeying `symbol^2 = square_law` (isomorphic to the 2×2 rational operator matrix `[[a, k*b], [b, a]]`), covering quarter-turns (`i^2 = -1`), tangent/formal derivatives (`eps^2 = 0`), and scaling-swap operators (`t^2 = 2`) with canonically reduced dimensionless `Ratio` components and zero floats.
 
@@ -124,14 +125,15 @@ Layer 2 puts one clean, human-readable syntax over both Layer 0 (`pythagoras-cor
 - **Explicit grouping in zero-law spaces:** Unparenthesized chains of two infix operations (such as `A ★ B ★ C`) inside a `space` or `prove` block are rejected cleanly so associativity is never assumed.
 
 ### 4.2 Statements & Commands
-- **`grains { ... }`:** Declares base grains (`base px`) and derived conversions (`1mm = 1000px`, `1cm = 10mm`). A file may declare at most one `grains { ... }` block, and it must appear before any arithmetic statements so every quantity resolves under the same unit table; undeclared unit typos (including `0mn`) fail immediately.
+- **`grains { ... }`:** Declares base grains (`base px`) and derived conversions (`1mm = 1000px`, `1cm = 10mm`). A file may declare at most one `grains { ... }` block, and it must appear before any `define`, `let`, `show`, or `check` statements so every quantity resolves under the same unit table; undeclared unit typos (including `0mn`) fail immediately.
 - **Pure functions & algebraic extensions (`define`):**
-  - `define f(x, y) = ...` (or multi-step `define f(x, y) { let ...; expr }`): strictly pure, non-recursive functions (self-calls are rejected so every calculation terminates).
-  - `define t as t^2 = k`: declares a finite 2D algebraic operator (`i^2 = -1`, `eps^2 = 0`, `t^2 = 2`) kept strictly disjoint from physical grains, with exact `Ratio` components read by name (`base of z`, `eps of formal`, `i of z`).
+  - `define f(x, y) = ...` (or multi-step `define f(x, y) { let ...; expr }`): strictly pure, non-recursive functions statically checked at definition time for free names, arity, acyclicity, and declared grains. File-level `let` bindings are immutable so functions never change meaning later in a file.
+  - `define t as t^2 = k`: declares a finite 2D algebraic operator (`i^2 = -1`, `eps^2 = 0`, `t^2 = 2`) tracked in a dedicated generator registry strictly disjoint from physical grains, with exact `Ratio` components read by name (`base of z`, `eps of formal`, `i of z`).
 - **Arithmetic, comparisons, conditionals & 0-based lists:**
-  - `let`, `show`, `+`, `-`, unary `+` / `-` (explicit upward/downward `Difference`s kept strictly separate from non-negative `Amount`s), `*`, `pair`, `/`, `measure ... by ...`, `simplify`, `direction`, `apply ... to ...`, bounded `repeat N times from ... with x -> ...`.
-  - Pure conditionals `if <cond> then <a> else <b>` and exact `check` assertions supporting `==`, `!=`, `<`, `<=`, `>`, `>=`, and `same_proportion(...)`.
-  - Finite 0-based lists `[ ... ]` (step offsets matching `0 <= remainder < N`), subscript lookup `v[i]`, inclusive range `a to b`, element-wise `+`/`-`, `map ... with x -> ...`, `zip a, b with (x, y) -> ...`, and plain-English accessors (`count of v`, `indices of v`, `sum of v`, `steps of m`, `remainder of m`, `base of z`, `<sym> of z`).
+  - `let`, `show`, `+`, `-`, unary `+` / `-` (explicit upward/downward `Difference`s kept strictly separate from non-negative `Amount`s), `*`, `pair` (on both `Amount`s and `Difference`s), `/`, `measure ... by ...`, `simplify`, `direction`, `apply ... to ...`, bounded `repeat N times from ... with x -> ...`.
+  - Pure conditionals `if <cond> then <a> else <b>` and exact `check` assertions share one condition grammar supporting `==`, `!=`, `<`, `<=`, `>`, `>=`, and `same_proportion(...)`. All comparisons require matching value kinds (preventing silent cross-type traps like `i * i != -1`).
+  - Finite 0-based lists `[ ... ]` (step offsets matching `0 <= remainder < N`, shared in O(1)), subscript lookup `v[i]`, inclusive range `a to b`, element-wise `+`/`-`, `map ... with x -> ...`, `zip a, b with (x, y) -> ...`, and plain-English accessors (`count of v`, `indices of v`, `sum of v`, `steps of m`, `remainder of m`, `base of z`, `<sym> of z`).
+- **Calculations vs. Symbolic Proofs:** `check` evaluates Layer 1 arithmetic directly, while `prove ... in "Space"` checks purely symbolic derivations from that space's declared laws in Layer 0 (reporting direct and assumption-independent conflicts, not general satisfiability). Connecting evaluated arithmetic into Layer 0 via checkable calculation witnesses is a planned future layer.
 - **Spaces & readable/compact proofs:** `space "Name"` (with optional `starts with "Parent"` and built-in `"Grained Arithmetic"`), declaring `kind`, `symbols:` (`a, b, c : Kind`, one line per kind), `op` (`infix`, `prefix`, `call`), `rule` (unconditional or `if ... then ...`), and `distinct`. Opening `{` may sit inline or on its own aligned line.
   - Every proof opens with machine-checked goal(s): `prove (<goal>) [and (<goal>) ...] in "<Space>" [for (...)]`, and closes with an explicit `Conclusion:` citing which line established each goal (`Conclusion: (<goal>) from line <n>` or compact `Conclusion: from <n>`).
   - Steps support both **expanded** (`<n>. <claim>  by <reason>`, with natural prepositions like `by flip on line 1`, `by chain on (assumption, line 2)`, `by conflict on lines 4, 5`, `because of line 3`) and **compact** (`<n>. by <reason>`) forms.

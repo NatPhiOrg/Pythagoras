@@ -275,22 +275,30 @@ impl GrainTable {
 
     /// Resolve every term in an [`Amount`] down to its finest shared base grain.
     pub fn resolve_amount(&self, amount: &Amount) -> ArithResult<Amount> {
-        let mut out = Amount::zero();
+        let mut out = Amount::empty();
         for (unit, count) in amount.terms() {
             let (base_unit, scale) = self.resolve_unit(unit)?;
             out.add_term(base_unit, count.mul(&scale));
         }
-        Ok(out)
+        if out.terms().is_empty() {
+            Ok(Amount::zero())
+        } else {
+            Ok(out)
+        }
     }
 
     /// Resolve every term in a [`Difference`] down to its finest shared base grain.
     pub fn resolve_difference(&self, diff: &Difference) -> ArithResult<Difference> {
-        let mut out = Difference::zero();
+        let mut out = Difference::empty();
         for (unit, signed_count) in diff.terms() {
             let (base_unit, scale) = self.resolve_unit(unit)?;
             out.add_term(base_unit, signed_count.mul(&SignedCount::from_count(scale)));
         }
-        Ok(out)
+        if out.terms().is_empty() {
+            Ok(Difference::zero())
+        } else {
+            Ok(out)
+        }
     }
 
     /// Express a single-grain [`Amount`] in a declared coarser unit of the same
