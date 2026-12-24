@@ -192,7 +192,7 @@ impl GrainTable {
     }
 
     /// Declare a coarser unit as an exact positive whole multiple of an already
-    /// declared unit (for example `1 mm := 1000 px`, `1 cm := 10 mm`).
+    /// declared unit (for example `1mm := 1000px`, `1cm := 10mm`).
     pub fn add_derived(
         &mut self,
         name: &str,

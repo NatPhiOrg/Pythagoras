@@ -14,10 +14,10 @@ fn kind_vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 /// Build the explicitly declared Layer 0 [`Space`] for Grained Arithmetic.
 ///
 /// Declares kinds (`Amount`, `Difference`), operations (`+`, `-`, `pair`),
-/// equality rules (`grouping`, `order`, `zero_right`, `zero_left`, `self_difference`),
+/// equality rules (`grouping`, `order`, `add_zero_right`, `add_zero_left`, `self_difference`),
 /// conditional rules (`cancel_add`: `if A + C = B + C, then A = B`, and
 /// `no_cancel_to_zero`: `if A + B = 0, then A = 0`), and distinctness
-/// (`absence_not_presence`: `0 != 1`).
+/// (`zero_isnt_one`: `0 != 1`).
 pub fn grained_arithmetic_space() -> CoreResult<Space> {
     let mut space = Space::new("Grained Arithmetic");
 
@@ -75,13 +75,13 @@ pub fn grained_arithmetic_space() -> CoreResult<Space> {
         Expression::binary("+", vb.clone(), va.clone()),
     )?;
     space.add_rule(
-        "zero_right",
+        "add_zero_right",
         kind_vars(&[("A", "Amount")]),
         Expression::binary("+", va.clone(), zero.clone()),
         va.clone(),
     )?;
     space.add_rule(
-        "zero_left",
+        "add_zero_left",
         kind_vars(&[("A", "Amount")]),
         Expression::binary("+", zero.clone(), va.clone()),
         va.clone(),
@@ -110,7 +110,7 @@ pub fn grained_arithmetic_space() -> CoreResult<Space> {
         )],
         Claim::equal(va, zero.clone()),
     )?;
-    space.add_distinct("absence_not_presence", BTreeMap::new(), zero, one)?;
+    space.add_distinct("zero_isnt_one", BTreeMap::new(), zero, one)?;
 
     Ok(space)
 }

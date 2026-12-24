@@ -581,12 +581,7 @@ fn non_contradiction_catches_zero_equals_one_and_surfaces_buried_contradiction()
     let one = Expression::symbol("1");
 
     broken
-        .add_distinct(
-            "absence_not_presence",
-            BTreeMap::new(),
-            zero.clone(),
-            one.clone(),
-        )
+        .add_distinct("zero_isnt_one", BTreeMap::new(), zero.clone(), one.clone())
         .unwrap();
     broken
         .add_rule("bad_collapse", BTreeMap::new(), one.clone(), zero.clone())
@@ -594,7 +589,7 @@ fn non_contradiction_catches_zero_equals_one_and_surfaces_buried_contradiction()
 
     let mut script = ProofScript::new("Detect 0 = 1 contradiction");
     let s1 = script.push(Step::by_rule("bad_collapse", BTreeMap::new()));
-    let s2 = script.push(Step::by_rule("absence_not_presence", BTreeMap::new()));
+    let s2 = script.push(Step::by_rule("zero_isnt_one", BTreeMap::new()));
     let s3 = script.push(Step::Contradiction {
         equal_step: s1,
         distinct_step: s2,
@@ -624,8 +619,8 @@ fn kinds_prevent_mixing_amounts_and_differences_and_self_distinctness() {
     let mut s = Space::new("Typed Quantities");
     s.add_kind("Amount").unwrap();
     s.add_kind("Difference").unwrap();
-    s.add_symbol("5 px", "Amount").unwrap();
-    s.add_symbol("-1 px", "Difference").unwrap();
+    s.add_symbol("5px", "Amount").unwrap();
+    s.add_symbol("-1px", "Difference").unwrap();
     s.add_op(
         "+",
         vec!["Amount".into(), "Amount".into()],
@@ -634,9 +629,9 @@ fn kinds_prevent_mixing_amounts_and_differences_and_self_distinctness() {
     )
     .unwrap();
 
-    assert_eq!(s.format_expr(&Expression::symbol("5 px")), "5 px");
+    assert_eq!(s.format_expr(&Expression::symbol("5px")), "5px");
 
-    let mixed = Expression::binary("+", Expression::symbol("5 px"), Expression::symbol("-1 px"));
+    let mixed = Expression::binary("+", Expression::symbol("5px"), Expression::symbol("-1px"));
     let err = s.check_expr(&mixed, &BTreeMap::new()).unwrap_err();
     assert_eq!(err.category, ErrorCategory::KindMismatch);
     assert!(err.to_string().contains("expects kind \"Amount\""));
@@ -650,8 +645,8 @@ fn kinds_prevent_mixing_amounts_and_differences_and_self_distinctness() {
     let self_neq = s.add_distinct(
         "impossible",
         BTreeMap::new(),
-        Expression::symbol("5 px"),
-        Expression::symbol("5 px"),
+        Expression::symbol("5px"),
+        Expression::symbol("5px"),
     );
     assert_eq!(self_neq.unwrap_err().category, ErrorCategory::InvalidInput);
 }
@@ -786,7 +781,7 @@ fn prove_distinct_derives_new_inequalities_by_contradiction() {
     let one_plus_one = Expression::binary("+", one.clone(), one.clone());
 
     s.add_rule(
-        "zero_left",
+        "add_zero_left",
         vars(&[("A", "Amount")]),
         Expression::binary("+", zero.clone(), va.clone()),
         va.clone(),
@@ -802,13 +797,8 @@ fn prove_distinct_derives_new_inequalities_by_contradiction() {
         Claim::equal(va, vb),
     )
     .unwrap();
-    s.add_distinct(
-        "absence_not_presence",
-        BTreeMap::new(),
-        zero.clone(),
-        one.clone(),
-    )
-    .unwrap();
+    s.add_distinct("zero_isnt_one", BTreeMap::new(), zero.clone(), one.clone())
+        .unwrap();
 
     // Prove 1 + 1 != 1 by supposing 1 + 1 = 1 (step 1 of the subproof).
     let mut script = ProofScript::new("Prove 1 + 1 != 1");
@@ -816,24 +806,24 @@ fn prove_distinct_derives_new_inequalities_by_contradiction() {
         left: one_plus_one.clone(),
         right: one.clone(),
         steps: vec![
-            // step 2: 0 + 1 = 1
-            Step::by_rule("zero_left", bind(&[("A", one.clone())])),
-            // step 3: 1 = 0 + 1
-            Step::Flip(2),
-            // step 4: 1 + 1 = 0 + 1  (chaining temporary assumption step 1 with step 3)
-            Step::Chain(1, 3),
-            // step 5: 1 = 0  (by cancel_add because of step 4)
+            // step 1: 0 + 1 = 1
+            Step::by_rule("add_zero_left", bind(&[("A", one.clone())])),
+            // step 2: 1 = 0 + 1
+            Step::Flip(1),
+            // step 3: 1 + 1 = 0 + 1  (chaining temporary assumption step 0 with step 2)
+            Step::Chain(0, 2),
+            // step 4: 1 = 0  (by cancel_add because of step 3)
             Step::by_rule_because(
                 "cancel_add",
                 bind(&[("A", one.clone()), ("B", zero.clone()), ("C", one.clone())]),
-                vec![4],
+                vec![3],
             ),
-            // step 6: 0 != 1
-            Step::by_rule("absence_not_presence", BTreeMap::new()),
-            // step 7: contradiction between step 5 and step 6
+            // step 5: 0 != 1
+            Step::by_rule("zero_isnt_one", BTreeMap::new()),
+            // step 6: contradiction between step 4 and step 5
             Step::Contradiction {
-                equal_step: 5,
-                distinct_step: 6,
+                equal_step: 4,
+                distinct_step: 5,
             },
         ],
     });

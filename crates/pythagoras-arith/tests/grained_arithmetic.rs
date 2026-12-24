@@ -60,21 +60,21 @@ fn amounts_differences_and_directions_keep_grains_distinct() {
     let three_a = Amount::grain(3u64, "a").unwrap();
     let four_a = Amount::grain(4u64, "a").unwrap();
     let five_a = Amount::grain(5u64, "a").unwrap();
-    assert_eq!(three_a.add(&four_a).to_string(), "7 a");
+    assert_eq!(three_a.add(&four_a).to_string(), "7a");
 
     let one_a = Amount::grain(1u64, "a").unwrap();
     let one_b = Amount::grain(1u64, "b").unwrap();
     let mixed = one_a.add(&one_b);
-    assert_eq!(mixed.to_string(), "1 a + 1 b");
+    assert_eq!(mixed.to_string(), "1a + 1b");
     assert_eq!(mixed.count_of(&a), Count::one());
     assert_eq!(mixed.count_of(&b), Count::one());
 
     let up = five_a.difference(&four_a);
-    assert_eq!(up.to_string(), "+1 a");
+    assert_eq!(up.to_string(), "+1a");
     assert_eq!(up.direction(), Some(Direction::Up));
 
     let down = four_a.difference(&five_a);
-    assert_eq!(down.to_string(), "-1 a");
+    assert_eq!(down.to_string(), "-1a");
     assert_eq!(down.direction(), Some(Direction::Down));
 
     let same = four_a.difference(&four_a);
@@ -92,7 +92,7 @@ fn amounts_differences_and_directions_keep_grains_distinct() {
     assert_eq!(both_down.direction(), Some(Direction::Down));
 
     let cross = one_b.difference(&one_a);
-    assert_eq!(cross.to_string(), "-1 a + 1 b");
+    assert_eq!(cross.to_string(), "-1a + 1b");
     assert_eq!(cross.direction(), None);
     assert_eq!(cross.direction_of(&a), Direction::Down);
     assert_eq!(cross.direction_of(&b), Direction::Up);
@@ -110,9 +110,9 @@ fn scaling_and_pairing_produce_expected_units() {
     let three_px = Amount::grain(3u64, "px").unwrap();
     let four_tick = Amount::grain(4u64, "tick").unwrap();
 
-    assert_eq!(four_px.scale(&Count::from(3u64)).to_string(), "12 px");
-    assert_eq!(three_px.pair(&four_px).unwrap().to_string(), "12 px^2");
-    assert_eq!(three_px.pair(&four_tick).unwrap().to_string(), "12 px·tick");
+    assert_eq!(four_px.scale(&Count::from(3u64)).to_string(), "12px");
+    assert_eq!(three_px.pair(&four_px).unwrap().to_string(), "12px^2");
+    assert_eq!(three_px.pair(&four_tick).unwrap().to_string(), "12px·tick");
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn grain_table_resolves_convertible_units_and_catches_typos() {
         table.amount(1u64, "cm").unwrap(),
         table.amount(10u64, "mm").unwrap()
     );
-    assert_eq!(table.amount(1u64, "cm").unwrap().to_string(), "10000 px");
+    assert_eq!(table.amount(1u64, "cm").unwrap().to_string(), "10000px");
     assert_eq!(
         table
             .amount(1u64, "cm")
@@ -151,19 +151,19 @@ fn grain_table_resolves_convertible_units_and_catches_typos() {
     );
     assert_eq!(
         table.resolve_amount(&one_cm).unwrap().to_string(),
-        "10000 px"
+        "10000px"
     );
 
     let combined = one_cm.add(&Amount::grain(5u64, "mm").unwrap());
     assert_eq!(
         table.resolve_amount(&combined).unwrap().to_string(),
-        "15000 px"
+        "15000px"
     );
 
     let one_cm2 = one_cm.pair(&one_cm).unwrap();
     assert_eq!(
         table.resolve_amount(&one_cm2).unwrap().to_string(),
-        "100000000 px^2"
+        "100000000px^2"
     );
 
     // Lock in the four GrainTable resolution laws across multi-grain and compound amounts:
@@ -192,7 +192,7 @@ fn grain_table_resolves_convertible_units_and_catches_typos() {
     let raw = Amount::grain(10_500u64, "px").unwrap();
     let (whole_mm, rem_px) = table.express_in(&raw, "mm").unwrap();
     assert_eq!(whole_mm, Count::from(10u64));
-    assert_eq!(rem_px.to_string(), "500 px");
+    assert_eq!(rem_px.to_string(), "500px");
 
     assert_eq!(
         table.add_derived("bad", 0u64, "px").unwrap_err().category,
@@ -223,7 +223,7 @@ fn exact_measurement_obeys_euclidean_division_and_resolution_invariance() {
     )
     .unwrap();
     assert_eq!(m_pos.steps(), &SignedCount::from(4i64));
-    assert_eq!(m_pos.remainder().to_string(), "7 mm");
+    assert_eq!(m_pos.remainder().to_string(), "7mm");
     assert_eq!(m_pos.reconstruct(), Difference::grain(47i64, "mm").unwrap());
 
     let m_neg = measure(
@@ -232,7 +232,7 @@ fn exact_measurement_obeys_euclidean_division_and_resolution_invariance() {
     )
     .unwrap();
     assert_eq!(m_neg.steps(), &SignedCount::from(-5i64));
-    assert_eq!(m_neg.remainder().to_string(), "3 mm");
+    assert_eq!(m_neg.remainder().to_string(), "3mm");
     assert_eq!(
         m_neg.reconstruct(),
         Difference::grain(-47i64, "mm").unwrap()
@@ -316,7 +316,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     let distance = speed.mul(&duration).unwrap();
     assert_eq!(distance.to_string(), "470/10 px");
     let (clean_dist, factor) = distance.simplify();
-    assert_eq!(clean_dist.to_string(), "47 px");
+    assert_eq!(clean_dist.to_string(), "47px");
     assert_eq!(factor, Count::from(10u64));
 
     let accel = speed.divide(&duration).unwrap();
@@ -367,7 +367,7 @@ fn bounded_repetition_runs_finite_steps_including_discrete_tick_evolution() {
 
     assert_eq!(t2.horizontal, t0.horizontal);
     assert_ne!(t2, t0);
-    assert_eq!(t2.tick.difference(&t0.tick).to_string(), "+2 tick");
+    assert_eq!(t2.tick.difference(&t0.tick).to_string(), "+2tick");
 }
 
 #[test]
@@ -399,11 +399,11 @@ fn grained_arithmetic_space_verifies_explicit_laws_and_cancellation_in_layer_zer
     let mut bind_a = BTreeMap::new();
     bind_a.insert("A".into(), va.clone());
 
-    let s1 = script.push(Step::by_rule("zero_right", bind_a.clone()));
-    let s2 = script.push(Step::by_rule("zero_left", bind_a));
+    let s1 = script.push(Step::by_rule("add_zero_right", bind_a.clone()));
+    let s2 = script.push(Step::by_rule("add_zero_left", bind_a));
     let s3 = script.push(Step::Flip(s2));
     let s4 = script.push(Step::Chain(s1, s3));
-    let s5 = script.push(Step::by_rule("absence_not_presence", BTreeMap::new()));
+    let s5 = script.push(Step::by_rule("zero_isnt_one", BTreeMap::new()));
     let s6 = script.push(Step::by_rule("given", BTreeMap::new()));
     let mut bind_cancel = BTreeMap::new();
     bind_cancel.insert("A".into(), x.clone());
@@ -420,14 +420,14 @@ fn grained_arithmetic_space_verifies_explicit_laws_and_cancellation_in_layer_zer
         left: one_plus_one.clone(),
         right: zero.clone(),
         steps: vec![
-            // step 2: 1 = 0  (from temporary assumption step 1: 1 + 1 = 0)
-            Step::by_rule_because("no_cancel_to_zero", bind_no_zero, vec![1]),
-            // step 3: 0 != 1
-            Step::by_rule("absence_not_presence", BTreeMap::new()),
-            // step 4: contradiction
+            // step 1: 1 = 0  (from temporary assumption step 0: 1 + 1 = 0)
+            Step::by_rule_because("no_cancel_to_zero", bind_no_zero, vec![0]),
+            // step 2: 0 != 1
+            Step::by_rule("zero_isnt_one", BTreeMap::new()),
+            // step 3: contradiction
             Step::Contradiction {
-                equal_step: 2,
-                distinct_step: 3,
+                equal_step: 1,
+                distinct_step: 2,
             },
         ],
     });

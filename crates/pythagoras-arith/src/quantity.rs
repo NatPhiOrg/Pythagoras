@@ -1,7 +1,7 @@
 //! Grained quantities: [`Amount`], [`Difference`], and [`Direction`].
 //!
-//! Matching grains combine directly (`3 a + 4 a = 7 a`), while different grains
-//! stay distinct (`1 a + 1 b = 1 a + 1 b`). Directed difference (`A - B`) never
+//! Matching grains combine directly (`3a + 4a = 7a`), while different grains
+//! stay distinct (`1a + 1b = 1a + 1b`). Directed difference (`A - B`) never
 //! clamps to zero and separates signed changes from non-negative amounts.
 
 use core::fmt;
@@ -32,7 +32,7 @@ impl fmt::Display for Direction {
     }
 }
 
-/// A strictly non-negative multi-grain quantity (`0`, `7 a`, `1 a + 1 b`, `12 px^2`).
+/// A strictly non-negative multi-grain quantity (`0`, `7a`, `1a + 1b`, `12px^2`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Amount {
     terms: BTreeMap<Unit, Count>,
@@ -130,7 +130,7 @@ impl Amount {
     }
 
     /// Pairing (product grains): pairs every unit of `self` with every unit of `other`
-    /// (`3 px` paired with `4 px` gives `12 px^2`).
+    /// (`3px` paired with `4px` gives `12px^2`).
     pub fn pair(&self, other: &Self) -> ArithResult<Self> {
         let mut out = Self::zero();
         for (u1, c1) in &self.terms {
@@ -171,7 +171,7 @@ fn format_term(count: &Count, unit: &Unit) -> String {
     if unit.is_bare() {
         count.to_string()
     } else {
-        format!("{count} {unit}")
+        format!("{count}{unit}")
     }
 }
 
@@ -190,7 +190,7 @@ impl fmt::Display for Amount {
     }
 }
 
-/// A signed per-grain directed change (`0`, `+1 a`, `-1 a`, `-1 a + 1 b`).
+/// A signed per-grain directed change (`0`, `+1a`, `-1a`, `-1a + 1b`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Difference {
     terms: BTreeMap<Unit, SignedCount>,
@@ -249,9 +249,9 @@ impl Difference {
 
     /// Overall [`Direction`] of this change:
     /// - `Some(Same)` when zero across all grains
-    /// - `Some(Up)` when every present grain moved upward (e.g. `+2 a + 3 b`)
-    /// - `Some(Down)` when every present grain moved downward (e.g. `-2 a - 3 b`)
-    /// - `None` when grains moved in opposing directions (e.g. `+2 a - 3 b`)
+    /// - `Some(Up)` when every present grain moved upward (e.g. `+2a + 3b`)
+    /// - `Some(Down)` when every present grain moved downward (e.g. `-2a - 3b`)
+    /// - `None` when grains moved in opposing directions (e.g. `+2a - 3b`)
     pub fn direction(&self) -> Option<Direction> {
         if self.terms.is_empty() {
             return Some(Direction::Same);
@@ -277,7 +277,7 @@ impl Difference {
         }
     }
 
-    /// Reverse every direction (`+1 a` becomes `-1 a`).
+    /// Reverse every direction (`+1a` becomes `-1a`).
     pub fn negate(&self) -> Self {
         let terms = self
             .terms

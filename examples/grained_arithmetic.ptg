@@ -1,0 +1,70 @@
+# Everyday Grained Arithmetic in Pythagoras (.ptg)
+#
+# Every quantity carries an explicit indivisible unit ("grain") glued to its count.
+# No floats, no decimal approximations, and no silent loss of information.
+
+# 1. Declare our unit system.
+#    Convertible units (mm, cm) automatically resolve down to their shared base grain (px).
+#    Independent grains (a, b, tick) stay strictly separate from px and from each other.
+grains
+{
+  base px
+  base tick
+  base a
+  base b
+  1mm = 1000px
+  1cm = 10mm
+}
+
+# 2. Combining amounts and taking directed differences.
+#    Same grains combine directly; different grains stay distinct.
+let sum = 3a + 4a
+let mixed = 1a + 1b
+
+#    Subtracting gives a signed "directed difference" (never clamped to zero).
+#    4a - 5a = -1a, whose direction is "down".
+let diff = 4a - 5a
+
+# 3. Pairing units (area) and resolving convertible units to their shared base grain.
+let area = 3px pair 4px
+let total = 1cm + 5mm           # 10000px + 5000px = 15000px
+
+# 4. Exact measurement (Euclidean division):
+#    How many whole steps fit underneath, plus the exact non-negative leftover?
+let m = measure 47mm by 10mm        # 4 steps with 7mm (7000px) leftover
+let m_neg = measure -47mm by 10mm   # -5 steps underneath with 3mm (3000px) leftover
+
+# 5. Exact unreduced ratios:
+#    Division builds an exact ratio without silently dividing out common factors.
+#    20/40 keeps its unreduced denominator until you explicitly call `simplify`.
+let speed = 47px / 10tick
+let r = 20 / 40
+let reduced = simplify r
+
+# 6. Bounded repetition (always finite, always terminates):
+#    Start at 0mm and add 10mm five times -> 50mm (50000px).
+let walked = repeat 5 times from 0mm with x -> x + 10mm
+
+# Print the evaluated values
+show sum
+show mixed
+show diff
+show direction diff
+show area
+show total
+show m
+show m_neg
+show speed
+show r
+show reduced
+show walked
+
+# Verify exact expectations
+check 3a + 4a == 7a
+check 1a + 1b == 1a + 1b
+check 1cm + 5mm == 15mm
+check 3px pair 4px == 12px^2
+check 20 / 40 != 1 / 2                  # unreduced denominator is preserved
+check same_proportion(20 / 40, 1 / 2)   # same proportion without altering either ratio
+check simplify (20 / 40) == 1 / 2       # identical only after explicit simplification
+check walked == 50mm

@@ -30,7 +30,7 @@ impl Measurement {
         &self.steps
     }
 
-    /// The positive measuring step that was used (for example `10 mm`).
+    /// The positive measuring step that was used (for example `10mm`).
     pub fn step_unit(&self) -> &Amount {
         &self.step_unit
     }
@@ -80,8 +80,8 @@ fn require_positive_single_grain<'a>(
 /// using exact Euclidean division.
 ///
 /// Examples:
-/// - `measure(&47_mm, &10_mm)` → `4` steps, `7 mm` leftover.
-/// - `measure(&neg_47_mm, &10_mm)` → `-5` steps, `3 mm` leftover.
+/// - `measure(&47_mm, &10_mm)` → `4` steps, `7mm` leftover.
+/// - `measure(&neg_47_mm, &10_mm)` → `-5` steps, `3mm` leftover.
 pub fn measure(total: impl Into<Difference>, step: &Amount) -> ArithResult<Measurement> {
     let total = total.into();
     let (step_unit, step_count) = require_positive_single_grain(step, "Measuring step")?;
@@ -374,11 +374,16 @@ impl fmt::Display for Ratio {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.denominator.is_one() {
             write!(f, "{}", self.numerator)?;
+            if !self.top_unit.is_bare() && self.bottom_unit.is_bare() {
+                write!(f, "{}", self.top_unit)?;
+            } else if !self.top_unit.is_bare() || !self.bottom_unit.is_bare() {
+                write!(f, " {}", self.format_units())?;
+            }
         } else {
             write!(f, "{}/{}", self.numerator, self.denominator)?;
-        }
-        if !self.top_unit.is_bare() || !self.bottom_unit.is_bare() {
-            write!(f, " {}", self.format_units())?;
+            if !self.top_unit.is_bare() || !self.bottom_unit.is_bare() {
+                write!(f, " {}", self.format_units())?;
+            }
         }
         Ok(())
     }

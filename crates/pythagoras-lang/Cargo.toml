@@ -1,0 +1,18 @@
+[package]
+name = "pythagoras-lang"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Layer 2 human-readable language (.ptg) and CLI (ptg) for Project Pythagoras."
+
+[[bin]]
+name = "ptg"
+path = "src/main.rs"
+
+[dependencies]
+pythagoras-core = { path = "../pythagoras-core" }
+pythagoras-arith = { path = "../pythagoras-arith" }
+
+[lints]
+workspace = true

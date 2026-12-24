@@ -1,0 +1,52 @@
+# Two Light Switches — separating tree structure, action order, and room outcome.
+#
+# Imagine a room with two light switches, A and B.
+# Flipping A then B is a DIFFERENT sequence of actions from flipping B then A,
+# even though both leave the exact same lights turned on in the room.
+#
+# Because Pythagoras assumes zero algebraic laws at the floor (no hidden
+# commutativity or associativity), we can model all three ideas cleanly:
+#   1. Tree structure: how two expressions are built
+#   2. Path distinctness: flipping A then B is not the same sequence as B then A
+#   3. Shared effect: both sequences produce the same room state
+
+space "Two Light Switches"
+{
+  # Two separate kinds of objects: action sequences (Path) and room states (Effect)
+  kind Path, Effect
+
+  # Two single-switch actions
+  symbols:
+    flip_A, flip_B : Path
+
+  # "then" joins two actions in sequence (notice: NOT declared commutative)
+  op infix then : (Path, Path) -> Path
+
+  # "effect" asks what room state a given sequence of actions produces
+  op call effect : (Path) -> Effect
+
+  # Law 1: doing A then B is a genuinely different action path from doing B then A
+  distinct different_order: (flip_A then flip_B) != (flip_B then flip_A)
+
+  # Law 2: both action paths leave the room in the exact same state
+  rule same_lights: effect(flip_A then flip_B) = effect(flip_B then flip_A)
+}
+
+# Every goal listed after `prove` is machine-checked against `Conclusion:`.
+prove ((flip_A then flip_B) != (flip_B then flip_A))
+  and (effect(flip_A then flip_B) = effect(flip_B then flip_A))
+  in "Two Light Switches"
+
+{
+  # Line 1: inspect the two expression trees directly — zero algebraic laws needed
+  1. (flip_A then flip_B) has different structure from (flip_B then flip_A)   by tree
+
+  # Line 2: as action sequences, the two paths are distinct
+  2. (flip_A then flip_B) != (flip_B then flip_A)                             by different_order
+
+  # Line 3: yet both paths produce the exact same room effect
+  3. effect(flip_A then flip_B) = effect(flip_B then flip_A)                  by same_lights
+
+  Conclusion: ((flip_A then flip_B) != (flip_B then flip_A)) from line 2
+          and (effect(flip_A then flip_B) = effect(flip_B then flip_A)) from line 3
+}

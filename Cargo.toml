@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/pythagoras-core",
     "crates/pythagoras-arith",
+    "crates/pythagoras-lang",
 ]
 
 [workspace.package]

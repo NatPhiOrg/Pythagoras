@@ -1,9 +1,9 @@
-# Project Pythagoras (`ptg`) — Specification (v0.1, Layers 0–1)
+# Project Pythagoras (`ptg`) — Specification (v0.1, Layers 0–2)
 
 This specification defines the exact, implementation-independent rules of **Project Pythagoras** (`ptg` CLI, `.ptg` source files). It grows lockstep with the crates in this workspace so every rule in the spec is tested by code.
 
-- **Current coverage:** Layer 0 — the Zero-Law Algebraic Floor (`pythagoras-core`); Layer 1 — Grained Arithmetic (`pythagoras-arith`).
-- **Planned next layers:** Layer 2 (`pythagoras-lang` / `ptg` CLI), Layer 3 (`pythagoras-engine`).
+- **Current coverage:** Layer 0 — the Zero-Law Algebraic Floor (`pythagoras-core`); Layer 1 — Grained Arithmetic (`pythagoras-arith`); Layer 2 — the `.ptg` Language & CLI (`pythagoras-lang` / `ptg`).
+- **Planned next layer:** Layer 3 (`pythagoras-engine`).
 
 ---
 
@@ -85,17 +85,17 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
 
 ### 3.2 Grains, Units & Base-Unit Resolution
 - A **`Unit`** pairs base grain names with positive whole-number exponents (`px`, `px^2`, `px·tick`, or the bare dimensionless unit `1`).
-- A **`GrainTable`** optionally declares convertible unit families (for example `1 mm := 1,000 px`, `1 cm := 10 mm`). Convertible units always resolve down to their finest shared base grain (`1 cm` and `10 mm` both resolve to `10,000 px`; `1 cm^2` resolves to `100,000,000 px^2`). Zero factors, cyclic definitions, and undeclared unit names (such as typos like `"mn"` instead of `"mm"`) are rejected cleanly.
+- A **`GrainTable`** optionally declares convertible unit families (for example `1mm := 1,000px`, `1cm := 10mm`). Convertible units always resolve down to their finest shared base grain (`1cm` and `10mm` both resolve to `10,000px`; `1cm^2` resolves to `100,000,000px^2`). Zero factors, cyclic definitions, and undeclared unit names (such as typos like `"mn"` instead of `"mm"`) are rejected cleanly.
 
 ### 3.3 Amount, Difference & Direction
 - **`Direction`** is the three-way outcome `Down`, `Same`, or `Up`.
-- **`Amount`** is a strictly non-negative multi-grain quantity (`7 a`, `1 a + 1 b`, `12 px^2`, or `0`):
-  - **Combination (`+`):** Matching grains add directly (`3 a + 4 a = 7 a`); different grains stay distinct (`1 a + 1 b = 1 a + 1 b`).
-  - **Directed Difference (`-`):** Always returns a lossless `Difference` (`5 a - 4 a = +1 a`, `4 a - 5 a = -1 a`, `1 b - 1 a = -1 a + 1 b`)—never clamping to zero.
-  - **Scaling (`scale`):** Repeats an amount by a pure `Count` (`3 × 4 px = 12 px`).
-  - **Pairing (`pair`):** Multiplies counts and pairs units (`3 px` paired with `4 px` gives `12 px^2`).
-- **`Difference`** is a signed per-grain directed change (`+1 a`, `-1 a`, `0`, `-1 a + 1 b`):
-  - `direction()` returns `Some(Same)` for zero, `Some(Up)` when every present grain moved upward (`+2 a + 3 b`), `Some(Down)` when every present grain moved downward (`-2 a - 3 b`), and `None` when grains moved in opposing directions (`+2 a - 3 b`); per-grain directions are available via `direction_of`.
+- **`Amount`** is a strictly non-negative multi-grain quantity (`7a`, `1a + 1b`, `12px^2`, or `0`):
+  - **Combination (`+`):** Matching grains add directly (`3a + 4a = 7a`); different grains stay distinct (`1a + 1b = 1a + 1b`).
+  - **Directed Difference (`-`):** Always returns a lossless `Difference` (`5a - 4a = +1a`, `4a - 5a = -1a`, `1b - 1a = -1a + 1b`)—never clamping to zero.
+  - **Scaling (`scale`):** Repeats an amount by a pure `Count` (`3 × 4px = 12px`).
+  - **Pairing (`pair`):** Multiplies counts and pairs units (`3px` paired with `4px` gives `12px^2`).
+- **`Difference`** is a signed per-grain directed change (`+1a`, `-1a`, `0`, `-1a + 1b`):
+  - `direction()` returns `Some(Same)` for zero, `Some(Up)` when every present grain moved upward (`+2a + 3b`), `Some(Down)` when every present grain moved downward (`-2a - 3b`), and `None` when grains moved in opposing directions (`+2a - 3b`); per-grain directions are available via `direction_of`.
   - `Amount::apply(diff)` applies a `Difference` to an `Amount`, succeeding when every grain stays non-negative and failing cleanly otherwise.
 - *(Algebraic note: over independent base grains `G`, `Amount` forms the polynomial semiring `N[G]` and `Difference` forms the signed polynomial ring `Z[G]`, where `GrainTable` resolution is an exact substitution preserving `+`, `-`, and `pair`.)*
 
@@ -103,9 +103,34 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
 - **`measure(total, step)`** performs exact Euclidean division on any single-grain `Amount` or `Difference` by a positive single-grain `step` of the same unit, returning `Measurement { steps, step_unit, remainder }` such that:
   - `total = steps × step + remainder`, and
   - `0 ≤ remainder < step`.
-  - Examples: `measure(47 mm, 10 mm)` → `4` steps, `7 mm` leftover; `measure(-47 mm, 10 mm)` → `-5` steps, `3 mm` leftover.
+  - Examples: `measure(47mm, 10mm)` → `4` steps, `7mm` leftover; `measure(-47mm, 10mm)` → `-5` steps, `3mm` leftover.
   - Refining every grain through a `GrainTable` keeps `steps` identical and scales `remainder` by the complete unit's multiplier (`cm -> mm` scales by `10`; `cm^2 -> mm^2` scales by `100`).
 - **`Ratio`** represents an exact **unreduced** pair `numerator / denominator` (`denominator > 0`) carrying top and bottom `Unit`s (for example `20/40`, `47/10`, `47/10 px/tick`):
   - Matching top and bottom unit factors cancel (`mm / mm` becomes dimensionless), while common numeric factors are **never** silently divided out, preserving the exact unreduced denominator (`20/40` stays `20/40`).
   - Under stored equality (`==`), ratios with different unreduced denominators—such as `8/6` and `16/12`, or `20/40` and `1/2`—are genuinely distinct; they only become identical after an explicit `simplify()` step (which returns `(reduced_ratio, dropped_factor)`). Proportional comparison (`same_proportion` and `compare_proportion`) checks `A × D` against `C × B` directly without altering either ratio.
 - **`repeat(times, initial, step_fn)`** runs a finite transition `times` steps, guaranteeing termination whenever `step_fn` terminates.
+
+---
+
+## 4. Layer 2: The `.ptg` Language & CLI (`pythagoras-lang` / `ptg`)
+
+Layer 2 puts one clean, human-readable syntax over both Layer 0 (`pythagoras-core`) and Layer 1 (`pythagoras-arith`), with zero external dependencies and zero floating-point literals.
+
+### 4.1 Syntax Principles
+- **Glued grained quantities:** Whole-number counts glue directly to their units (`3a`, `47mm`, `12px^2`, `10tick`). Standalone names (`total`, `speed`, `diff`) are variables.
+- **No decimal fractions:** Any decimal literal such as `4.7` is rejected at lex time with a plain-English error suggesting an exact ratio (`47 / 10`) or a finer grain.
+- **Curly-brace blocks & parenthesized math:** `{ ... }` opens structural blocks (`grains`, `space`, `prove`, `by contradiction`), while `( ... )` groups expressions, arguments, and proof goals—leaving `[ ... ]` completely free for future lists and vectors.
+- **Explicit grouping in zero-law spaces:** Unparenthesized chains of two infix operations (such as `A ★ B ★ C`) inside a `space` or `proof` are rejected cleanly so associativity is never assumed.
+
+### 4.2 Statements & Commands
+- **`grains { ... }`:** Declares base grains (`base px`) and derived conversions (`1mm = 1000px`, `1cm = 10mm`). Once active in a file, grained literals resolve automatically through the table and undeclared unit typos (including `0mn`) fail immediately.
+- **Arithmetic & checks:** `let`, `show`, `+`, `-`, `*` (scaling / ratio product), `pair`, `/` (unreduced ratio), `measure ... by ...`, `simplify`, `direction`, `apply ... to ...`, bounded `repeat N times from ... with x -> ...`, and exact `check` assertions (`==`, `!=`, `same_proportion(...)`).
+- **Spaces & readable/compact proofs:** `space "Name"` (with optional `starts with "Parent"` and built-in `"Grained Arithmetic"`), declaring `kind`, `symbols:` (`a, b, c : Kind`, one line per kind), `op` (`infix`, `prefix`, `call`), `rule` (unconditional or `if ... then ...`), and `distinct`. Opening `{` may sit inline or on its own aligned line.
+  - Every proof opens with machine-checked goal(s): `prove (<goal>) [and (<goal>) ...] in "<Space>" [for (...)]`, and closes with an explicit `Conclusion:` citing which line established each goal (`Conclusion: (<goal>) from line <n>` or compact `Conclusion: from <n>`).
+  - Steps support both **expanded** (`<n>. <claim>  by <reason>`, with natural prepositions like `by flip on line 1`, `by chain on (assumption, line 2)`, `by conflict on lines 4, 5`, `because of line 3`) and **compact** (`<n>. by <reason>`) forms.
+  - Contradiction subproofs separate the starting condition (`assuming <left> = <right>`) cleanly before `{ ... }`, so derived steps inside `{ ... }` begin at `1.` and refer to the starting condition as `assumption`.
+- **CLI (`ptg`):**
+  - `ptg run <file.ptg>` — runs calculations, checks assertions, and prints verified proofs.
+  - `ptg check <file.ptg>` — verifies syntax, assertions, and proofs cleanly.
+  - `ptg expand <file.ptg>` — verifies and expands both regular arithmetic (inline evaluated values, unit conversions, simplify factors, and `repeat` step traces) and proofs (aligned two-column claims, `Conclusion:` lines, and an automatic `# Terms & Rules Used` glossary).
+  - `ptg compact <file.ptg>` — verifies and compresses code and proofs into terse machine-compact `.ptg`.

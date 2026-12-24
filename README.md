@@ -41,7 +41,7 @@ Sitting directly above the zero-law floor is our **practical default algebraic s
 ### 1. Grained Quantities & Base Resolution
 Finite discrete quantity is fundamental, and every measured quantity is paired with an explicit indivisible unit, called a **grain** (`a`, `px`, `mm`, `tick`; pure repetition counts use the bare unit `1`).
 - **Base-unit rule:** Any convertible units within the same family resolve down to their finest shared base grain—the highest-resolution count.
-- *Example:* If `1 mm := 1,000 px` and `1 cm := 10,000 px`, then `1 cm` and `10 mm` are literally the exact same base quantity (`10,000 px`). Thus `1 cm = 10 mm` holds cleanly, and substitution can never force `1 = 10`.
+- *Example:* If `1mm := 1,000px` and `1cm := 10,000px`, then `1cm` and `10mm` are literally the exact same base quantity (`10,000px`). Thus `1cm = 10mm` holds cleanly, and substitution can never force `1 = 10`.
 
 ### 2. Combination (`+`)
 Declared explicitly for amounts (associative, commutative, with cancellation):
@@ -54,17 +54,17 @@ Declared explicitly for amounts (associative, commutative, with cancellation):
 We use standard subtraction notation (`A - B`), defined strictly as **directed difference**: *"How far away is `A` from `B`, and in what direction?"*
 - *Example (one grain):* `5a - 4a = +1a` (up `1a`); `4a - 5a = -1a` (down `1a`); `4a - 4a = 0a` (same).
 - *Example (different grains):* `1b - 1a = -1a + 1b` (a per-grain directed difference: down `1a`, up `1b`).
-- **Why this is cleaner than ordinary subtraction:** Standard arithmetic lumps **amounts** (`5 px`), **differences** (`-1 px`), and **direction** (`less / equal / greater`) into one muddled number type. Defining `-` as a **directed difference** keeps non-negative **amounts** cleanly separate from signed **differences**, and gives three-way **direction** (`down / same / up`) automatically in the same operation.
+- **Why this is cleaner than ordinary subtraction:** Standard arithmetic lumps **amounts** (`5px`), **differences** (`-1px`), and **direction** (`less / equal / greater`) into one muddled number type. Defining `-` as a **directed difference** keeps non-negative **amounts** cleanly separate from signed **differences**, and gives three-way **direction** (`down / same / up`) automatically in the same operation.
 
 ### 4. Bounded Repetition, Pairing & Exact Measurement
 Every calculation is finite and guaranteed to terminate when each step terminates:
 - **Bounded Repetition (Scaling):** Runs a rule a finite **repeat count** of times (a pure dimensionless count, or an explicit step count from `measure`).
-  - *Example:* Repeating `4 px` three times gives `3 × 4 px = 12 px` (same unit).
+  - *Example:* Repeating `4px` three times gives `3 × 4px = 12px` (same unit).
 - **Pairing (Product Grains):** Pairs every unit of one dimension with every unit of another.
-  - *Example:* Pairing `3 px` along one side with `4 px` along the other gives `12 px²` (area).
+  - *Example:* Pairing `3px` along one side with `4px` along the other gives `12px²` (area).
 - **Exact Measurement (Euclidean Division):** Measuring a total `X` by a nonempty step `D` asks how many whole copies of `D` stay underneath `X`, plus the leftover **difference** `R` (`0 ≤ R < D`).
-  - *Example:* `47 mm` measured by `10 mm` gives `4` steps with `+7 mm` leftover; `-47 mm` by `10 mm` gives `-5` steps underneath with `+3 mm` leftover.
-  - *Resolution invariance:* Refining every grain into `k` finer grains scales the remainder cleanly while keeping the step count identical (`47 cm` by `10 cm` → `4` steps, `7 cm`; `470 mm` by `100 mm` → `4` steps, `70 mm`).
+  - *Example:* `47mm` measured by `10mm` gives `4` steps with `+7mm` leftover; `-47mm` by `10mm` gives `-5` steps underneath with `+3mm` leftover.
+  - *Resolution invariance:* Refining every grain into `k` finer grains scales the remainder cleanly while keeping the step count identical (`47cm` by `10cm` → `4` steps, `7cm`; `470mm` by `100mm` → `4` steps, `70mm`).
 - **Exact Ratios:** Un-evaluated measurement pairs `(a, b)` with `b > 0` give exact rational ratios (`47/10`, `1/2`) without infinite decimals.
 
 ---

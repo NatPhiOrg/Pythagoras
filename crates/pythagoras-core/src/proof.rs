@@ -281,6 +281,7 @@ pub struct VerifiedStep {
     step_number: usize,
     fact: Fact,
     reason: String,
+    sub_steps: Vec<VerifiedStep>,
 }
 
 impl VerifiedStep {
@@ -297,6 +298,11 @@ impl VerifiedStep {
     /// Plain-English explanation of why this step holds.
     pub fn reason(&self) -> &str {
         &self.reason
+    }
+
+    /// Inner verified steps for a [`Step::ProveDistinct`] subproof (empty for ordinary steps).
+    pub fn sub_steps(&self) -> &[VerifiedStep] {
+        &self.sub_steps
     }
 }
 
@@ -377,15 +383,27 @@ impl VerifiedProof {
             lines.push(format!("  WARNING: {warning}"));
         }
 
-        for step in &self.steps {
-            lines.push(format!(
-                "  step {}: {}  [{}]",
-                step.step_number,
-                step.fact.format_in(&self.space),
-                step.reason,
-            ));
-        }
+        render_steps(&self.space, &self.steps, 2, &mut lines);
         lines.join("\n")
+    }
+}
+
+fn render_steps(space: &Space, steps: &[VerifiedStep], indent: usize, out: &mut Vec<String>) {
+    let pad = " ".repeat(indent);
+    for step in steps {
+        let label = if step.step_number == 0 {
+            "assumption".to_string()
+        } else {
+            format!("step {}", step.step_number)
+        };
+        out.push(format!(
+            "{pad}{label}: {}  [{}]",
+            step.fact.format_in(space),
+            step.reason,
+        ));
+        if !step.sub_steps.is_empty() {
+            render_steps(space, &step.sub_steps, indent.saturating_add(4), out);
+        }
     }
 }
 
@@ -481,8 +499,30 @@ fn sanitize_header(text: &str) -> String {
         .collect()
 }
 
-fn fetch_step(steps: &[VerifiedStep], target: usize, current: usize) -> CoreResult<&Fact> {
-    if target == 0 || target > steps.len() {
+fn step_label(step: usize) -> String {
+    if step == 0 {
+        "the temporary assumption".to_string()
+    } else {
+        format!("step {step}")
+    }
+}
+
+fn fetch_step<'a>(
+    assumption: Option<&'a VerifiedStep>,
+    steps: &'a [VerifiedStep],
+    target: usize,
+    current: usize,
+) -> CoreResult<&'a Fact> {
+    if target == 0 {
+        return assumption.map(VerifiedStep::fact).ok_or_else(|| {
+            CoreError::new(
+                ErrorCategory::InvalidProof,
+                format!("Referenced step 0 before step {current}, but step numbers start at 1."),
+            )
+            .at_step(current)
+        });
+    }
+    if target > steps.len() {
         return Err(CoreError::new(
             ErrorCategory::InvalidProof,
             format!(
@@ -558,7 +598,9 @@ fn check_chain_middle(
         return Err(CoreError::new(
             ErrorCategory::KindMismatch,
             format!(
-                "Cannot chain step {first_num} (kind \"{k1}\") with step {second_num} (kind \"{k2}\")."
+                "Cannot chain {} (kind \"{k1}\") with {} (kind \"{k2}\").",
+                step_label(first_num),
+                step_label(second_num),
             ),
         )
         .at_step(step_num));
@@ -567,8 +609,12 @@ fn check_chain_middle(
         return Err(CoreError::new(
             ErrorCategory::InvalidProof,
             format!(
-                "Cannot chain step {first_num} and step {second_num}: right side of step {first_num} is ({}), but left side of step {second_num} is ({}).",
+                "Cannot chain {} and {}: right side of {} is ({}), but left side of {} is ({}).",
+                step_label(first_num),
+                step_label(second_num),
+                step_label(first_num),
                 space.format_expr(b1),
+                step_label(second_num),
                 space.format_expr(b2),
             ),
         )
@@ -657,7 +703,7 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
         ));
     }
 
-    let verified_steps = verify_steps(space, &script.vars, &script.steps, Vec::new())?;
+    let verified_steps = verify_steps(space, &script.vars, &script.steps, None)?;
 
     Ok(VerifiedProof {
         title: script.title.clone(),
@@ -671,10 +717,12 @@ fn verify_steps(
     space: &Space,
     proof_vars: &BTreeMap<String, String>,
     steps: &[Step],
-    mut verified_steps: Vec<VerifiedStep>,
+    assumption: Option<&VerifiedStep>,
 ) -> CoreResult<Vec<VerifiedStep>> {
+    let mut verified_steps: Vec<VerifiedStep> = Vec::with_capacity(steps.len());
     for step in steps {
         let step_num = verified_steps.len().saturating_add(1);
+        let mut sub_steps = Vec::new();
         let (fact, reason) = match step {
             Step::Same(expr) => {
                 let kind = space
@@ -690,7 +738,7 @@ fn verify_steps(
                 )
             }
             Step::Flip(prev) => {
-                let fact = match fetch_step(&verified_steps, *prev, step_num)? {
+                let fact = match fetch_step(assumption, &verified_steps, *prev, step_num)? {
                     Fact::Equal { left, right, kind } => Fact::Equal {
                         left: right.clone(),
                         right: left.clone(),
@@ -715,17 +763,18 @@ fn verify_steps(
                         return Err(CoreError::new(
                             ErrorCategory::InvalidProof,
                             format!(
-                                "Cannot flip step {prev} because it is already a contradiction."
+                                "Cannot flip {} because it is already a contradiction.",
+                                step_label(*prev)
                             ),
                         )
                         .at_step(step_num));
                     }
                 };
-                (fact, format!("by flipping step {prev}"))
+                (fact, format!("by flipping {}", step_label(*prev)))
             }
             Step::Chain(first, second) => {
-                let f1 = fetch_step(&verified_steps, *first, step_num)?;
-                let f2 = fetch_step(&verified_steps, *second, step_num)?;
+                let f1 = fetch_step(assumption, &verified_steps, *first, step_num)?;
+                let f2 = fetch_step(assumption, &verified_steps, *second, step_num)?;
                 let fact = match (f1, f2) {
                     (
                         Fact::Equal {
@@ -781,7 +830,9 @@ fn verify_steps(
                         return Err(CoreError::new(
                             ErrorCategory::InvalidProof,
                             format!(
-                                "Cannot chain two distinctness steps (steps {first} and {second}): knowing A != B and B != C does not prove A != C."
+                                "Cannot chain two distinctness steps ({} and {}): knowing A != B and B != C does not prove A != C.",
+                                step_label(*first),
+                                step_label(*second)
                             ),
                         )
                         .at_step(step_num));
@@ -790,13 +841,22 @@ fn verify_steps(
                         return Err(CoreError::new(
                             ErrorCategory::InvalidProof,
                             format!(
-                                "Chain requires two equality steps, or one equality step with one distinctness step (got steps {first} and {second})."
+                                "Chain requires two equality steps, or one equality step with one distinctness step (got {} and {}).",
+                                step_label(*first),
+                                step_label(*second)
                             ),
                         )
                         .at_step(step_num));
                     }
                 };
-                (fact, format!("by chaining step {first} and step {second}"))
+                (
+                    fact,
+                    format!(
+                        "by chaining {} and {}",
+                        step_label(*first),
+                        step_label(*second)
+                    ),
+                )
             }
             Step::Replace { op, steps } => {
                 let decl = space.op(op).ok_or_else(|| {
@@ -823,7 +883,7 @@ fn verify_steps(
                 let mut left_args = Vec::with_capacity(steps.len());
                 let mut right_args = Vec::with_capacity(steps.len());
                 for (pos, (snum, expected_kind)) in steps.iter().zip(&decl.inputs).enumerate() {
-                    let prev = fetch_step(&verified_steps, *snum, step_num)?;
+                    let prev = fetch_step(assumption, &verified_steps, *snum, step_num)?;
                     match prev {
                         Fact::Equal { left, right, kind } => {
                             if kind != expected_kind {
@@ -831,7 +891,8 @@ fn verify_steps(
                                 return Err(CoreError::new(
                                     ErrorCategory::KindMismatch,
                                     format!(
-                                        "Input {human_pos} of \"{op}\" expects kind \"{expected_kind}\", but step {snum} has kind \"{kind}\"."
+                                        "Input {human_pos} of \"{op}\" expects kind \"{expected_kind}\", but {} has kind \"{kind}\".",
+                                        step_label(*snum)
                                     ),
                                 )
                                 .at_step(step_num));
@@ -843,7 +904,8 @@ fn verify_steps(
                             return Err(CoreError::new(
                                 ErrorCategory::InvalidProof,
                                 format!(
-                                    "Replace requires equality steps, but step {snum} is not an equality."
+                                    "Replace requires equality steps, but {} is not an equality.",
+                                    step_label(*snum)
                                 ),
                             )
                             .at_step(step_num));
@@ -853,7 +915,7 @@ fn verify_steps(
                 let reason = if steps.is_empty() {
                     format!("by zero-input operation \"{op}\"")
                 } else {
-                    let refs: Vec<String> = steps.iter().map(|s| format!("step {s}")).collect();
+                    let refs: Vec<String> = steps.iter().map(|s| step_label(*s)).collect();
                     format!("by replacing inputs of \"{op}\" using {}", refs.join(", "))
                 };
                 (
@@ -900,14 +962,15 @@ fn verify_steps(
                     .enumerate()
                 {
                     let human_cond = cond_idx.saturating_add(1);
-                    let prev = fetch_step(&verified_steps, prev_step_num, step_num)?;
+                    let prev = fetch_step(assumption, &verified_steps, prev_step_num, step_num)?;
                     let expected = cond.substitute(bindings);
                     if !prev.matches_claim(&expected, cond_kind) {
                         return Err(CoreError::new(
                             ErrorCategory::InvalidProof,
                             format!(
-                                "Condition {human_cond} of rule \"{rule}\" requires proving ({}), but step {prev_step_num} proved ({}).",
+                                "Condition {human_cond} of rule \"{rule}\" requires proving ({}), but {} proved ({}).",
                                 expected.format_in(space),
+                                step_label(prev_step_num),
                                 prev.format_in(space),
                             ),
                         )
@@ -932,8 +995,7 @@ fn verify_steps(
                         _ => format!("by rule \"{rule}\""),
                     }
                 } else {
-                    let refs: Vec<String> =
-                        because_of.iter().map(|s| format!("step {s}")).collect();
+                    let refs: Vec<String> = because_of.iter().map(|s| step_label(*s)).collect();
                     format!("by rule \"{rule}\" because of {}", refs.join(", "))
                 };
                 (fact, reason)
@@ -964,8 +1026,8 @@ fn verify_steps(
                 equal_step,
                 distinct_step,
             } => {
-                let feq = fetch_step(&verified_steps, *equal_step, step_num)?;
-                let fneq = fetch_step(&verified_steps, *distinct_step, step_num)?;
+                let feq = fetch_step(assumption, &verified_steps, *equal_step, step_num)?;
+                let fneq = fetch_step(assumption, &verified_steps, *distinct_step, step_num)?;
                 match (feq, fneq) {
                     (
                         Fact::Equal {
@@ -984,8 +1046,10 @@ fn verify_steps(
                             return Err(CoreError::new(
                                 ErrorCategory::InvalidProof,
                                 format!(
-                                    "Step {equal_step} ({}) does not contradict step {distinct_step} ({}).",
+                                    "{} ({}) does not contradict {} ({}).",
+                                    step_label(*equal_step),
                                     feq.format_in(space),
+                                    step_label(*distinct_step),
                                     fneq.format_in(space),
                                 ),
                             )
@@ -997,7 +1061,9 @@ fn verify_steps(
                                 right: b.clone(),
                             },
                             format!(
-                                "contradiction between step {equal_step} and step {distinct_step}"
+                                "contradiction between {} and {}",
+                                step_label(*equal_step),
+                                step_label(*distinct_step)
                             ),
                         )
                     }
@@ -1005,7 +1071,9 @@ fn verify_steps(
                         return Err(CoreError::new(
                             ErrorCategory::InvalidProof,
                             format!(
-                                "Contradiction requires an equality step (got step {equal_step}) and a distinctness step (got step {distinct_step}). Note: having different tree structures does not contradict value equality."
+                                "Contradiction requires an equality step (got {}) and a distinctness step (got {}). Note: having different tree structures does not contradict value equality.",
+                                step_label(*equal_step),
+                                step_label(*distinct_step),
                             ),
                         )
                         .at_step(step_num));
@@ -1037,18 +1105,22 @@ fn verify_steps(
                     )
                     .at_step(step_num));
                 }
-                let assumption = VerifiedStep {
-                    step_number: 1,
+                let temp_assumption = VerifiedStep {
+                    step_number: 0,
                     fact: Fact::Equal {
                         left: left.clone(),
                         right: right.clone(),
                         kind: left_kind.clone(),
                     },
                     reason: "by temporary assumption".to_string(),
+                    sub_steps: Vec::new(),
                 };
-                let sub_steps = verify_steps(space, proof_vars, steps, vec![assumption])
+                let derived = verify_steps(space, proof_vars, steps, Some(&temp_assumption))
                     .map_err(|e| e.at_step(step_num))?;
-                if !has_any_contradiction(&sub_steps) {
+                let mut combined = Vec::with_capacity(derived.len().saturating_add(1));
+                combined.push(temp_assumption);
+                combined.extend(derived);
+                if !has_any_contradiction(&combined) {
                     return Err(CoreError::new(
                         ErrorCategory::InvalidProof,
                         format!(
@@ -1059,6 +1131,7 @@ fn verify_steps(
                     )
                     .at_step(step_num));
                 }
+                sub_steps = combined;
                 (
                     Fact::Distinct {
                         left: left.clone(),
@@ -1078,6 +1151,7 @@ fn verify_steps(
             step_number: step_num,
             fact,
             reason,
+            sub_steps,
         });
     }
 

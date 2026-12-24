@@ -1,0 +1,16 @@
+//! `pythagoras-lang` — Layer 2 human-readable language (`.ptg`) for Project Pythagoras.
+//!
+//! Connects Layer 0 (`pythagoras-core`) zero-law algebraic proofs and Layer 1
+//! (`pythagoras-arith`) exact grained arithmetic under one clean, float-free syntax.
+
+pub mod ast;
+pub mod error;
+pub mod eval;
+pub mod format;
+pub mod lexer;
+pub mod parser;
+
+pub use error::{LangError, LangResult};
+pub use eval::{eval_program, run_source, RunReport, Value};
+pub use format::{compact_source, expand_source};
+pub use parser::parse;

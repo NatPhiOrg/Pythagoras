@@ -1,0 +1,76 @@
+# Readable Proofs in "Grained Arithmetic"
+#
+# Every proof starts with its machine-checked goal(s) and ends with `Conclusion:`:
+#     prove (<goal>) [and (<goal>) ...] in "<Space>"
+#
+#     {
+#       1. <what is now true>   by <reason>
+#
+#       Conclusion: (<goal>) from line <n>
+#     }
+#
+# You can run:
+#   ptg check examples/cancellation_proof.ptg     # verify everything
+#   ptg compact examples/cancellation_proof.ptg   # compress to terse machine form
+#   ptg expand examples/cancellation_proof.ptg    # expand with full claims + term glossary
+
+# -----------------------------------------------------------------------------
+# Part 1: Starting with "Grained Arithmetic" and adding a classroom equation
+# -----------------------------------------------------------------------------
+
+space "Classroom Amounts" starts with "Grained Arithmetic"
+{
+  # Introduce three named amounts: an unknown x, plus 3a and 4a
+  symbols:
+    x, 3a, 4a : Amount
+
+  # Given fact: x + 3a equals 4a + 3a
+  rule given: (x + 3a) = (4a + 3a)
+}
+
+prove (x = 4a) in "Classroom Amounts"
+
+{
+  # Start from the given equation
+  1. (x + 3a) = (4a + 3a)   by given
+
+  # Apply cancellation (if A + C = B + C, then A = B) using line 1
+  2. x = 4a                 by cancel_add (A = x, B = 4a, C = 3a) because of line 1
+
+  Conclusion: (x = 4a) from line 2
+}
+
+# -----------------------------------------------------------------------------
+# Part 2: Proving (1 + 1 != 1) and (1 + 1 != 0) by contradiction
+# -----------------------------------------------------------------------------
+# Each contradiction subproof puts its starting condition cleanly in `assuming ...`
+# BEFORE the `{ ... }` block, so line 1 inside `{ ... }` is the first derived step
+# and refers back to the starting condition as `assumption`.
+
+prove ((1 + 1) != 1) and ((1 + 1) != 0) in "Grained Arithmetic"
+
+{
+  # Goal 1: (1 + 1) cannot equal 1
+  1. (1 + 1) != 1   by contradiction
+     assuming (1 + 1) = 1
+  {
+    1. (0 + 1) = 1         by add_zero_left (A = 1)
+    2. 1 = (0 + 1)         by flip on line 1
+    3. (1 + 1) = (0 + 1)   by chain on (assumption, line 2)
+    4. 1 = 0               by cancel_add (A = 1, B = 0, C = 1) because of line 3
+    5. 0 != 1              by zero_isnt_one
+    6. contradiction       by conflict on lines 4, 5
+  }
+
+  # Goal 2: (1 + 1) cannot equal 0
+  2. (1 + 1) != 0   by contradiction
+     assuming (1 + 1) = 0
+  {
+    1. 1 = 0           by no_cancel_to_zero (A = 1, B = 1) because of assumption
+    2. 0 != 1          by zero_isnt_one
+    3. contradiction   by conflict on lines 1, 2
+  }
+
+  Conclusion: ((1 + 1) != 1) from line 1
+          and ((1 + 1) != 0) from line 2
+}
