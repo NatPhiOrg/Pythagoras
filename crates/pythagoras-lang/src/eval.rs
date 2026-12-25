@@ -984,17 +984,14 @@ impl Env {
                     .same_proportion(r2)
                     .map_err(|e| LangError::at(line, e.message))?;
                 if holds {
-                    let prod = r1.numerator().mul(r2.denominator());
-                    Ok((
-                        true,
-                        format!(
-                            "{} * {} == {} * {} (both {prod})",
-                            r1.numerator(),
-                            r2.denominator(),
-                            r2.numerator(),
-                            r1.denominator(),
-                        ),
-                    ))
+                    if let (Some((_, _, n1, d1)), Some((_, _, n2, d2))) =
+                        (r1.single_term(), r2.single_term())
+                    {
+                        let prod = n1.mul(d2);
+                        Ok((true, format!("{n1} * {d2} == {n2} * {d1} (both {prod})")))
+                    } else {
+                        Ok((true, format!("({r1}) and ({r2}) match on every unit term")))
+                    }
                 } else {
                     Ok((
                         false,
@@ -1048,18 +1045,25 @@ impl Env {
                 self.tick_step(*line)?;
                 match self.eval_arith(inner)? {
                     Value::Ratio(r) => {
-                        let sign_flipped = r.denominator().is_negative();
+                        let sign_flipped = r.terms().values().any(|(_, d)| d.is_negative());
+                        let is_single = r.single_term().is_some();
                         let (reduced, dropped) = r.simplify();
-                        let note = if dropped == Count::one() {
-                            if sign_flipped {
-                                format!("= {reduced} (normalized sign)")
+                        let note = if is_single {
+                            if dropped == Count::one() {
+                                if sign_flipped {
+                                    format!("= {reduced} (normalized sign)")
+                                } else {
+                                    format!("= {reduced} (already reduced)")
+                                }
+                            } else if sign_flipped {
+                                format!("= {reduced} (dropped factor: {dropped}, normalized sign)")
                             } else {
-                                format!("= {reduced} (already reduced)")
+                                format!("= {reduced} (dropped factor: {dropped})")
                             }
-                        } else if sign_flipped {
-                            format!("= {reduced} (dropped factor: {dropped}, normalized sign)")
+                        } else if reduced == r {
+                            format!("= {reduced} (already reduced)")
                         } else {
-                            format!("= {reduced} (dropped factor: {dropped})")
+                            format!("= {reduced} (simplified each term)")
                         };
                         Ok((Value::Ratio(reduced), StmtNote::Inline(note)))
                     }
@@ -2070,7 +2074,7 @@ fn apply_simplify(line: usize, val: Value) -> LangResult<Value> {
 fn apply_direction(line: usize, val: Value) -> LangResult<Value> {
     match val {
         Value::Difference(d) => Ok(Value::Direction(d.direction())),
-        Value::Ratio(r) => Ok(Value::Direction(Some(r.direction()))),
+        Value::Ratio(r) => Ok(Value::Direction(r.direction())),
         other => Err(LangError::at(
             line,
             format!("`direction` expects a difference or ratio, but got ({other})."),
@@ -2082,20 +2086,12 @@ fn apply_add(line: usize, left: Value, right: Value) -> LangResult<Value> {
     match (left, right) {
         (Value::Amount(a), Value::Amount(b)) => Ok(Value::Amount(a.add(&b))),
         (Value::Difference(a), Value::Difference(b)) => Ok(Value::Difference(a.add(&b))),
-        (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(
-            a.add(&b).map_err(|e| LangError::at(line, e.message))?,
-        )),
+        (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(a.add(&b))),
         (Value::Ratio(r), Value::Amount(a)) | (Value::Amount(a), Value::Ratio(r)) => {
-            let rhs = diff_to_unit_ratio(&Difference::from(&a), line)?;
-            Ok(Value::Ratio(
-                r.add(&rhs).map_err(|e| LangError::at(line, e.message))?,
-            ))
+            Ok(Value::Ratio(r.add(&Ratio::from_quantity(a))))
         }
         (Value::Ratio(r), Value::Difference(d)) | (Value::Difference(d), Value::Ratio(r)) => {
-            let rhs = diff_to_unit_ratio(&d, line)?;
-            Ok(Value::Ratio(
-                r.add(&rhs).map_err(|e| LangError::at(line, e.message))?,
-            ))
+            Ok(Value::Ratio(r.add(&Ratio::from_quantity(d))))
         }
         (Value::Extension(a), Value::Extension(b)) => Ok(Value::Extension(
             a.add(&b).map_err(|e| LangError::at(line, e.message))?,
@@ -2139,32 +2135,14 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
     match (left, right) {
         (Value::Amount(a), Value::Amount(b)) => Ok(Value::Difference(a.difference(&b))),
         (Value::Difference(a), Value::Difference(b)) => Ok(Value::Difference(a.sub(&b))),
-        (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(
-            a.sub(&b).map_err(|e| LangError::at(line, e.message))?,
-        )),
-        (Value::Ratio(a), Value::Amount(b)) => {
-            let rhs = diff_to_unit_ratio(&Difference::from(&b), line)?;
-            Ok(Value::Ratio(
-                a.sub(&rhs).map_err(|e| LangError::at(line, e.message))?,
-            ))
-        }
-        (Value::Amount(a), Value::Ratio(b)) => {
-            let lhs = diff_to_unit_ratio(&Difference::from(&a), line)?;
-            Ok(Value::Ratio(
-                lhs.sub(&b).map_err(|e| LangError::at(line, e.message))?,
-            ))
-        }
+        (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(a.sub(&b))),
+        (Value::Ratio(a), Value::Amount(b)) => Ok(Value::Ratio(a.sub(&Ratio::from_quantity(b)))),
+        (Value::Amount(a), Value::Ratio(b)) => Ok(Value::Ratio(Ratio::from_quantity(a).sub(&b))),
         (Value::Ratio(a), Value::Difference(d)) => {
-            let rhs = diff_to_unit_ratio(&d, line)?;
-            Ok(Value::Ratio(
-                a.sub(&rhs).map_err(|e| LangError::at(line, e.message))?,
-            ))
+            Ok(Value::Ratio(a.sub(&Ratio::from_quantity(d))))
         }
         (Value::Difference(d), Value::Ratio(b)) => {
-            let lhs = diff_to_unit_ratio(&d, line)?;
-            Ok(Value::Ratio(
-                lhs.sub(&b).map_err(|e| LangError::at(line, e.message))?,
-            ))
+            Ok(Value::Ratio(Ratio::from_quantity(d).sub(&b)))
         }
         (Value::Extension(a), Value::Extension(b)) => Ok(Value::Extension(
             a.sub(&b).map_err(|e| LangError::at(line, e.message))?,
@@ -2253,13 +2231,13 @@ fn apply_mul(line: usize, left: Value, right: Value) -> LangResult<Value> {
             a.mul(&b).map_err(|e| LangError::at(line, e.message))?,
         )),
         (Value::Ratio(r), Value::Amount(a)) | (Value::Amount(a), Value::Ratio(r)) => {
-            let rhs = diff_to_unit_ratio(&Difference::from(&a), line)?;
+            let rhs = Ratio::from_quantity(a);
             Ok(Value::Ratio(
                 r.mul(&rhs).map_err(|e| LangError::at(line, e.message))?,
             ))
         }
         (Value::Ratio(r), Value::Difference(d)) | (Value::Difference(d), Value::Ratio(r)) => {
-            let rhs = diff_to_unit_ratio(&d, line)?;
+            let rhs = Ratio::from_quantity(d);
             Ok(Value::Ratio(
                 r.mul(&rhs).map_err(|e| LangError::at(line, e.message))?,
             ))
@@ -2286,25 +2264,25 @@ fn apply_div(line: usize, left: Value, right: Value) -> LangResult<Value> {
             a.divide(&b).map_err(|e| LangError::at(line, e.message))?,
         )),
         (Value::Ratio(a), Value::Amount(b)) => {
-            let rhs = diff_to_unit_ratio(&Difference::from(&b), line)?;
+            let rhs = Ratio::from_quantity(b);
             Ok(Value::Ratio(
                 a.divide(&rhs).map_err(|e| LangError::at(line, e.message))?,
             ))
         }
         (Value::Ratio(a), Value::Difference(d)) => {
-            let rhs = diff_to_unit_ratio(&d, line)?;
+            let rhs = Ratio::from_quantity(d);
             Ok(Value::Ratio(
                 a.divide(&rhs).map_err(|e| LangError::at(line, e.message))?,
             ))
         }
         (Value::Amount(a), Value::Ratio(b)) => {
-            let lhs = diff_to_unit_ratio(&Difference::from(&a), line)?;
+            let lhs = Ratio::from_quantity(a);
             Ok(Value::Ratio(
                 lhs.divide(&b).map_err(|e| LangError::at(line, e.message))?,
             ))
         }
         (Value::Difference(d), Value::Ratio(b)) => {
-            let lhs = diff_to_unit_ratio(&d, line)?;
+            let lhs = Ratio::from_quantity(d);
             Ok(Value::Ratio(
                 lhs.divide(&b).map_err(|e| LangError::at(line, e.message))?,
             ))
@@ -2382,7 +2360,7 @@ fn scalar_value_to_bare_ratio(val: &Value) -> Option<Ratio> {
             let s = as_bare_signed(d)?;
             Ratio::new(s, 1i64).ok()
         }
-        Value::Ratio(r) if r.top_unit().is_bare() && r.bottom_unit().is_bare() => Some(r.clone()),
+        Value::Ratio(r) if r.is_bare_single() => Some(r.clone()),
         _ => None,
     }
 }
@@ -2547,9 +2525,15 @@ fn compare_values(line: usize, left: &Value, right: &Value) -> LangResult<Orderi
             .compare_proportion(b)
             .map_err(|e| LangError::at(line, e.message))?
         {
-            Direction::Down => Ok(Ordering::Less),
-            Direction::Same => Ok(Ordering::Equal),
-            Direction::Up => Ok(Ordering::Greater),
+            Some(Direction::Down) => Ok(Ordering::Less),
+            Some(Direction::Same) => Ok(Ordering::Equal),
+            Some(Direction::Up) => Ok(Ordering::Greater),
+            None => Err(LangError::at(
+                line,
+                format!(
+                    "Cannot order ratios ({a}) and ({b}) because their unit terms move in opposing directions."
+                ),
+            )),
         },
         (Value::Amount(a), Value::Difference(d)) | (Value::Difference(d), Value::Amount(a)) => Err(
             LangError::at(
@@ -2661,17 +2645,6 @@ fn as_bare_signed(diff: &Difference) -> Option<SignedCount> {
     } else {
         None
     }
-}
-
-fn diff_to_unit_ratio(diff: &Difference, line: usize) -> LangResult<Ratio> {
-    let Some((unit, count)) = diff.single_term() else {
-        return Err(LangError::at(
-            line,
-            format!("Expected a single-grain quantity for ratio operation, got ({diff})."),
-        ));
-    };
-    Ratio::rate(count.clone(), 1i64, unit.clone(), Unit::bare())
-        .map_err(|e| LangError::at(line, e.message))
 }
 
 fn lower_expr(expr: &SpaceExpr, vars: &BTreeMap<String, String>) -> Expression {

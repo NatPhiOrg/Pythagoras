@@ -42,11 +42,7 @@ impl AlgebraicExt {
     ) -> ArithResult<Self> {
         let symbol = symbol.into();
         validate_grain_name(&symbol)?;
-        if !base.top_unit().is_bare()
-            || !base.bottom_unit().is_bare()
-            || !coeff.top_unit().is_bare()
-            || !coeff.bottom_unit().is_bare()
-        {
+        if !base.is_bare_single() || !coeff.is_bare_single() {
             return Err(ArithError::new(
                 ArithErrorCategory::InvalidInput,
                 format!(
@@ -135,13 +131,13 @@ impl AlgebraicExt {
     /// Exact addition `(a + b*t) + (c + d*t) = (a + c) + (b + d)*t`.
     pub fn add(&self, other: &Self) -> ArithResult<Self> {
         self.require_compatible(other, "add")?;
-        Ok(self.with_components(self.base.add(&other.base)?, self.coeff.add(&other.coeff)?))
+        Ok(self.with_components(self.base.add(&other.base), self.coeff.add(&other.coeff)))
     }
 
     /// Exact subtraction `(a + b*t) - (c + d*t) = (a - c) + (b - d)*t`.
     pub fn sub(&self, other: &Self) -> ArithResult<Self> {
         self.require_compatible(other, "subtract")?;
-        Ok(self.with_components(self.base.sub(&other.base)?, self.coeff.sub(&other.coeff)?))
+        Ok(self.with_components(self.base.sub(&other.base), self.coeff.sub(&other.coeff)))
     }
 
     /// Exact multiplication `(a + b*t) * (c + d*t) = (a*c + k*b*d) + (a*d + b*c)*t`.
@@ -152,7 +148,7 @@ impl AlgebraicExt {
         let kbd = k.mul(&self.coeff)?.mul(&other.coeff)?;
         let ad = self.base.mul(&other.coeff)?;
         let bc = self.coeff.mul(&other.base)?;
-        Ok(self.with_components(ac.add(&kbd)?, ad.add(&bc)?))
+        Ok(self.with_components(ac.add(&kbd), ad.add(&bc)))
     }
 
     /// Exact reduced determinant / norm `a^2 - k * b^2` of the 2×2 operator `[[a, k*b], [b, a]]`.
@@ -160,7 +156,7 @@ impl AlgebraicExt {
         let k = Ratio::new(self.square_law.clone(), 1i64)?;
         let a2 = self.base.mul(&self.base)?;
         let kb2 = k.mul(&self.coeff)?.mul(&self.coeff)?;
-        Ok(a2.sub(&kb2)?.simplify().0)
+        Ok(a2.sub(&kb2).simplify().0)
     }
 
     /// Exact division `(a + b*t) / (c + d*t) = (a + b*t)(c - d*t) / (c^2 - k*d^2)`.
@@ -193,15 +189,20 @@ impl AlgebraicExt {
 }
 
 fn is_unit_ratio(r: &Ratio) -> bool {
-    *r.denominator() == SignedCount::one() && *r.numerator() == SignedCount::one()
+    matches!(r.single_term(), Some((_, _, n, d)) if *d == SignedCount::one() && *n == SignedCount::one())
 }
 
 fn fmt_ext_ratio(r: &Ratio) -> String {
-    if *r.denominator() == SignedCount::one() {
-        r.numerator().to_string()
-    } else {
-        r.to_string()
+    if let Some((_, _, n, d)) = r.single_term() {
+        if *d == SignedCount::one() {
+            return n.to_string();
+        }
     }
+    r.to_string()
+}
+
+fn ratio_is_negative(r: &Ratio) -> bool {
+    matches!(r.single_term(), Some((_, _, n, _)) if n.is_negative())
 }
 
 impl fmt::Display for AlgebraicExt {
@@ -219,7 +220,7 @@ impl fmt::Display for AlgebraicExt {
             return write!(f, "{}*{}", fmt_ext_ratio(&self.coeff), self.symbol);
         }
         let base_s = fmt_ext_ratio(&self.base);
-        if self.coeff.numerator().is_negative() {
+        if ratio_is_negative(&self.coeff) {
             let pos = self.coeff.negate();
             if is_unit_ratio(&pos) {
                 write!(f, "{base_s} - {}", self.symbol)

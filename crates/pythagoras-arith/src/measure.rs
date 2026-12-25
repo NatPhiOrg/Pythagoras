@@ -9,6 +9,7 @@
 
 use core::cmp::Ordering;
 use core::fmt;
+use std::collections::BTreeMap;
 
 use crate::error::{ArithError, ArithErrorCategory, ArithResult};
 use crate::grain::Unit;
@@ -107,20 +108,94 @@ pub fn measure(total: impl Into<Difference>, step: &Amount) -> ArithResult<Measu
     })
 }
 
-/// An exact, **unreduced** ratio `numerator / denominator` (`denominator != 0`)
-/// carrying numerator and denominator [`Unit`]s (for example `20/40`, `47/10 px/tick`,
-/// `10/-5 px/tick`).
+/// An exact, **unreduced** multi-term ratio over `(top_unit, bottom_unit)` pairs
+/// (for example `20/40`, `47/10 px/tick`, `10/-5 px/tick`, `56/5 + 1/1 a + 33/1 f`,
+/// `16/2 + 8/2 dx + 1/2 dx^2`).
 ///
-/// Neither numeric factors nor denominator signs are silently altered (`20/40 != 1/2`,
-/// `10/-5 != -10/5` structurally). Use [`Ratio::same_proportion`] or
-/// [`Ratio::compare_proportion`] to compare proportions, and [`Ratio::simplify`]
-/// explicitly when you choose to reduce factors and normalize the sign.
+/// Every term carries a non-zero denominator and its own `(top_unit, bottom_unit)` pair.
+/// Neither numeric factors, denominator signs, nor matching units are ever silently
+/// altered (`20/40 != 1/2`, `10/-5 != -10/5`, `5/1 px + 940/10 px·tick/tick` stays
+/// separate). Use [`Ratio::same_proportion`] or [`Ratio::compare_proportion`] to compare
+/// proportions, [`Ratio::cancel`] to cancel a specific factor or unit, and
+/// [`Ratio::simplify`] to reduce terms to lowest terms with positive denominators.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Ratio {
-    numerator: SignedCount,
-    denominator: SignedCount,
-    top_unit: Unit,
-    bottom_unit: Unit,
+    terms: BTreeMap<(Unit, Unit), (SignedCount, SignedCount)>,
+}
+
+fn add_fraction_pair(
+    (a, b): (&SignedCount, &SignedCount),
+    (c, d): (&SignedCount, &SignedCount),
+) -> (SignedCount, SignedCount) {
+    if b == d {
+        (a.add(c), b.clone())
+    } else {
+        (a.mul(d).add(&c.mul(b)), b.mul(d))
+    }
+}
+
+fn term_direction(num: &SignedCount, den: &SignedCount) -> Direction {
+    if num.is_zero() {
+        Direction::Same
+    } else if num.is_negative() == den.is_negative() {
+        Direction::Up
+    } else {
+        Direction::Down
+    }
+}
+
+fn compare_fraction_pair(
+    (a, b): (&SignedCount, &SignedCount),
+    (c, d): (&SignedCount, &SignedCount),
+) -> Direction {
+    let lhs = a.mul(d);
+    let rhs = c.mul(b);
+    let ord = if b.is_negative() != d.is_negative() {
+        rhs.cmp(&lhs)
+    } else {
+        lhs.cmp(&rhs)
+    };
+    match ord {
+        Ordering::Less => Direction::Down,
+        Ordering::Equal => Direction::Same,
+        Ordering::Greater => Direction::Up,
+    }
+}
+
+fn format_unit_pair(top: &Unit, bottom: &Unit) -> String {
+    if bottom.is_bare() {
+        top.to_string()
+    } else if bottom.factors().len() == 1 {
+        format!("{top}/{bottom}")
+    } else {
+        format!("{top}/({bottom})")
+    }
+}
+
+fn format_unit_pair_label(top: &Unit, bottom: &Unit) -> String {
+    if top.is_bare() && bottom.is_bare() {
+        "dimensionless".to_string()
+    } else {
+        format_unit_pair(top, bottom)
+    }
+}
+
+fn format_ratio_term(
+    f: &mut fmt::Formatter<'_>,
+    top: &Unit,
+    bottom: &Unit,
+    num: &SignedCount,
+    den: &SignedCount,
+) -> fmt::Result {
+    if *den == SignedCount::one() && !bottom.is_bare() {
+        write!(f, "{num} {}", format_unit_pair(top, bottom))
+    } else {
+        write!(f, "{num}/{den}")?;
+        if !top.is_bare() || !bottom.is_bare() {
+            write!(f, " {}", format_unit_pair(top, bottom))?;
+        }
+        Ok(())
+    }
 }
 
 impl Ratio {
@@ -132,8 +207,8 @@ impl Ratio {
         Self::rate(numerator, denominator, Unit::bare(), Unit::bare())
     }
 
-    /// Construct an unreduced ratio `numerator / denominator` (`denominator != 0`) with
-    /// `top_unit / bottom_unit`. Units are never cancelled (`mm / mm` stays `mm/mm`;
+    /// Construct an unreduced single-term ratio `numerator / denominator` (`denominator != 0`)
+    /// with `top_unit / bottom_unit`. Units are never cancelled (`mm / mm` stays `mm/mm`;
     /// `px·tick / tick` stays `px·tick/tick`), and neither numeric factors nor signs are
     /// silently altered.
     pub fn rate(
@@ -150,17 +225,34 @@ impl Ratio {
                 format!("Ratio denominator cannot be zero ({numerator}/0)."),
             ));
         }
-        Ok(Self {
-            numerator,
-            denominator,
-            top_unit,
-            bottom_unit,
-        })
+        let mut terms = BTreeMap::new();
+        terms.insert((top_unit, bottom_unit), (numerator, denominator));
+        Ok(Self { terms })
     }
 
-    /// Construct an unreduced ratio between two single-grain quantities
-    /// (each may be an [`Amount`] or [`Difference`], preserving units—including for zero
-    /// numerators—and both signs).
+    /// Lift any [`Amount`] or [`Difference`] (single-grain or multi-grain) into a [`Ratio`]
+    /// with denominator `1` on every unit term.
+    pub fn from_quantity(qty: impl Into<Difference>) -> Self {
+        let diff = qty.into();
+        let mut terms = BTreeMap::new();
+        for (unit, count) in diff.terms() {
+            terms.insert(
+                (unit.clone(), Unit::bare()),
+                (count.clone(), SignedCount::one()),
+            );
+        }
+        if terms.is_empty() {
+            terms.insert(
+                (Unit::bare(), Unit::bare()),
+                (SignedCount::zero(), SignedCount::one()),
+            );
+        }
+        Self { terms }
+    }
+
+    /// Construct an unreduced ratio between a numerator quantity (single-grain or multi-grain
+    /// [`Amount`] or [`Difference`]) and a single-grain non-zero denominator quantity
+    /// (preserving all recorded units—including zero terms—and both signs).
     pub fn between(
         numerator: impl Into<Difference>,
         denominator: impl Into<Difference>,
@@ -179,261 +271,309 @@ impl Ratio {
                 format!("Ratio denominator ({denominator}) must be a single-grain quantity."),
             ));
         };
-        let Some((num_unit, num_count)) = numerator.single_term() else {
-            return Err(ArithError::new(
-                ArithErrorCategory::InvalidInput,
-                format!("Ratio numerator ({numerator}) must be a single-grain quantity."),
-            ));
-        };
-        Self::rate(
-            num_count.clone(),
-            den_count.clone(),
-            num_unit.clone(),
-            den_unit.clone(),
-        )
+        let mut terms = BTreeMap::new();
+        for (num_unit, num_count) in numerator.terms() {
+            terms.insert(
+                (num_unit.clone(), den_unit.clone()),
+                (num_count.clone(), den_count.clone()),
+            );
+        }
+        if terms.is_empty() {
+            terms.insert(
+                (Unit::bare(), den_unit.clone()),
+                (SignedCount::zero(), den_count.clone()),
+            );
+        }
+        Ok(Self { terms })
     }
 
-    /// Exact numerator (`A` in `A/B`).
-    pub fn numerator(&self) -> &SignedCount {
-        &self.numerator
+    /// All `((top_unit, bottom_unit), (numerator, denominator))` terms in canonical order.
+    pub fn terms(&self) -> &BTreeMap<(Unit, Unit), (SignedCount, SignedCount)> {
+        &self.terms
     }
 
-    /// Exact non-zero denominator (`B` in `A/B`, preserving sign).
-    pub fn denominator(&self) -> &SignedCount {
-        &self.denominator
-    }
-
-    /// Numerator unit (`px` in `px/tick`).
-    pub fn top_unit(&self) -> &Unit {
-        &self.top_unit
-    }
-
-    /// Denominator unit (`tick` in `px/tick`).
-    pub fn bottom_unit(&self) -> &Unit {
-        &self.bottom_unit
-    }
-
-    /// Returns `true` if the numerator is zero.
-    pub fn is_zero(&self) -> bool {
-        self.numerator.is_zero()
-    }
-
-    /// Overall sign direction of this ratio (`Down`, `Same`, or `Up`).
-    pub fn direction(&self) -> Direction {
-        if self.numerator.is_zero() {
-            Direction::Same
-        } else if self.numerator.is_negative() == self.denominator.is_negative() {
-            Direction::Up
+    /// If this ratio carries exactly one `(top_unit, bottom_unit)` term, return
+    /// `Some((top_unit, bottom_unit, numerator, denominator))`.
+    pub fn single_term(&self) -> Option<(&Unit, &Unit, &SignedCount, &SignedCount)> {
+        if self.terms.len() == 1 {
+            self.terms
+                .iter()
+                .next()
+                .map(|((t, b), (n, d))| (t, b, n, d))
         } else {
-            Direction::Down
+            None
         }
     }
 
-    fn require_same_units(&self, other: &Self, verb: &str) -> ArithResult<()> {
-        if self.top_unit != other.top_unit || self.bottom_unit != other.bottom_unit {
-            let lhs_u = self.format_units();
-            let rhs_u = other.format_units();
-            let lhs_label = if self.top_unit.is_bare() && self.bottom_unit.is_bare() {
-                "dimensionless"
-            } else {
-                &lhs_u
-            };
-            let rhs_label = if other.top_unit.is_bare() && other.bottom_unit.is_bare() {
-                "dimensionless"
-            } else {
-                &rhs_u
-            };
+    /// Returns `true` if this ratio has a single dimensionless (`1 / 1`) term.
+    pub fn is_bare_single(&self) -> bool {
+        matches!(self.single_term(), Some((t, b, _, _)) if t.is_bare() && b.is_bare())
+    }
+
+    /// Returns `true` if every term's numerator is zero.
+    pub fn is_zero(&self) -> bool {
+        self.terms.values().all(|(num, _)| num.is_zero())
+    }
+
+    /// Overall sign direction of this ratio (`Some(Down)`, `Some(Same)`, `Some(Up)`),
+    /// or `None` when different unit terms have opposing signs.
+    pub fn direction(&self) -> Option<Direction> {
+        let mut saw_up = false;
+        let mut saw_down = false;
+        for (num, den) in self.terms.values() {
+            match term_direction(num, den) {
+                Direction::Up => saw_up = true,
+                Direction::Down => saw_down = true,
+                Direction::Same => {}
+            }
+        }
+        match (saw_up, saw_down) {
+            (false, false) => Some(Direction::Same),
+            (true, false) => Some(Direction::Up),
+            (false, true) => Some(Direction::Down),
+            (true, true) => None,
+        }
+    }
+
+    fn require_same_unit_pairs(&self, other: &Self, verb: &str) -> ArithResult<()> {
+        if !self.terms.keys().eq(other.terms.keys()) {
+            if let (Some((t1, b1, _, _)), Some((t2, b2, _, _))) =
+                (self.single_term(), other.single_term())
+            {
+                return Err(ArithError::new(
+                    ArithErrorCategory::GrainMismatch,
+                    format!(
+                        "Cannot {verb} ratios with different units: \"{}\" and \"{}\".",
+                        format_unit_pair_label(t1, b1),
+                        format_unit_pair_label(t2, b2),
+                    ),
+                ));
+            }
             return Err(ArithError::new(
                 ArithErrorCategory::GrainMismatch,
                 format!(
-                    "Cannot {verb} ratios with different units: \"{lhs_label}\" and \"{rhs_label}\"."
+                    "Cannot {verb} ratios ({self}) and ({other}) because their units do not match."
                 ),
             ));
         }
         Ok(())
     }
 
-    /// Check whether `self` and `other` represent the exact same proportion
-    /// (`A * D == C * B`), without discarding resolution or signs from either ratio.
+    /// Check whether `self` and `other` have matching unit pairs and represent the exact
+    /// same proportion (`A * D == C * B`) on every unit term, without discarding
+    /// resolution or signs from either ratio.
     pub fn same_proportion(&self, other: &Self) -> ArithResult<bool> {
-        Ok(self.compare_proportion(other)? == Direction::Same)
+        Ok(self.compare_proportion(other)? == Some(Direction::Same))
     }
 
-    /// Compare two ratios with matching units via `A * D` vs `C * B`
-    /// (accounting for sign when one denominator is negative).
-    pub fn compare_proportion(&self, other: &Self) -> ArithResult<Direction> {
-        self.require_same_units(other, "compare")?;
-        let lhs = self.numerator.mul(&other.denominator);
-        let rhs = other.numerator.mul(&self.denominator);
-        let ord = if self.denominator.is_negative() != other.denominator.is_negative() {
-            rhs.cmp(&lhs)
-        } else {
-            lhs.cmp(&rhs)
-        };
-        Ok(match ord {
-            Ordering::Less => Direction::Down,
-            Ordering::Equal => Direction::Same,
-            Ordering::Greater => Direction::Up,
+    /// Compare two ratios with matching unit pairs via `A * D` vs `C * B` on every term
+    /// (accounting for denominator sign). Returns `Ok(None)` when multi-term ratios move
+    /// in opposing directions across different unit pairs.
+    pub fn compare_proportion(&self, other: &Self) -> ArithResult<Option<Direction>> {
+        self.require_same_unit_pairs(other, "compare")?;
+        let mut saw_up = false;
+        let mut saw_down = false;
+        for ((_, (a, b)), (_, (c, d))) in self.terms.iter().zip(other.terms.iter()) {
+            match compare_fraction_pair((a, b), (c, d)) {
+                Direction::Up => saw_up = true,
+                Direction::Down => saw_down = true,
+                Direction::Same => {}
+            }
+        }
+        Ok(match (saw_up, saw_down) {
+            (false, false) => Some(Direction::Same),
+            (true, false) => Some(Direction::Up),
+            (false, true) => Some(Direction::Down),
+            (true, true) => None,
         })
     }
 
-    /// Negate this ratio (`-A/B`, keeping denominator and units).
+    /// Negate every term of this ratio (`-A/B`, keeping denominators and units).
     pub fn negate(&self) -> Self {
-        Self {
-            numerator: self.numerator.negate(),
-            denominator: self.denominator.clone(),
-            top_unit: self.top_unit.clone(),
-            bottom_unit: self.bottom_unit.clone(),
-        }
+        let terms = self
+            .terms
+            .iter()
+            .map(|(k, (n, d))| (k.clone(), (n.negate(), d.clone())))
+            .collect();
+        Self { terms }
     }
 
-    /// Exact addition of two ratios with matching units (never auto-reduces).
-    pub fn add(&self, other: &Self) -> ArithResult<Self> {
-        self.require_same_units(other, "add")?;
-        if self.denominator == other.denominator {
-            return Self::rate(
-                self.numerator.add(&other.numerator),
-                self.denominator.clone(),
-                self.top_unit.clone(),
-                self.bottom_unit.clone(),
-            );
+    /// Exact addition of two ratios: matching `(top_unit, bottom_unit)` terms add without
+    /// auto-reduction, while different unit pairs stay strictly separate.
+    pub fn add(&self, other: &Self) -> Self {
+        let mut terms = self.terms.clone();
+        for (key, (c, d)) in &other.terms {
+            if let Some((a, b)) = terms.get(key) {
+                let sum = add_fraction_pair((a, b), (c, d));
+                terms.insert(key.clone(), sum);
+            } else {
+                terms.insert(key.clone(), (c.clone(), d.clone()));
+            }
         }
-        let left = self.numerator.mul(&other.denominator);
-        let right = other.numerator.mul(&self.denominator);
-        let den = self.denominator.mul(&other.denominator);
-        Self::rate(
-            left.add(&right),
-            den,
-            self.top_unit.clone(),
-            self.bottom_unit.clone(),
-        )
+        Self { terms }
     }
 
-    /// Exact subtraction `self - other` of two ratios with matching units (never auto-reduces).
-    pub fn sub(&self, other: &Self) -> ArithResult<Self> {
+    /// Exact subtraction `self - other` (never auto-reduces or drops units).
+    pub fn sub(&self, other: &Self) -> Self {
         self.add(&other.negate())
     }
 
-    /// Exact multiplication `(a * c) / (b * d)` combining units (never auto-reduces).
+    /// Exact multiplication distributing across all unit-pair terms and combining units
+    /// (never auto-reduces or cancels units).
     pub fn mul(&self, other: &Self) -> ArithResult<Self> {
-        let top = self.top_unit.pair(&other.top_unit)?;
-        let bottom = self.bottom_unit.pair(&other.bottom_unit)?;
-        Self::rate(
-            self.numerator.mul(&other.numerator),
-            self.denominator.mul(&other.denominator),
-            top,
-            bottom,
-        )
+        let mut terms: BTreeMap<(Unit, Unit), (SignedCount, SignedCount)> = BTreeMap::new();
+        for ((t1, b1), (a, b)) in &self.terms {
+            for ((t2, b2), (c, d)) in &other.terms {
+                let top = t1.pair(t2)?;
+                let bottom = b1.pair(b2)?;
+                let prod = (a.mul(c), b.mul(d));
+                let key = (top, bottom);
+                if let Some((ex_n, ex_d)) = terms.get(&key) {
+                    let sum = add_fraction_pair((ex_n, ex_d), (&prod.0, &prod.1));
+                    terms.insert(key, sum);
+                } else {
+                    terms.insert(key, prod);
+                }
+            }
+        }
+        Ok(Self { terms })
     }
 
-    /// Exact division `(a * d) / (b * c)` dividing units (never auto-reduces or shifts signs).
+    /// Exact division by a single-term non-zero ratio `(a * d) / (b * c)` across every
+    /// term of `self` (never auto-reduces or shifts signs).
     pub fn divide(&self, other: &Self) -> ArithResult<Self> {
-        if other.is_zero() {
+        let Some((top2, bot2, c, d)) = other.single_term() else {
+            return Err(ArithError::new(
+                ArithErrorCategory::InvalidInput,
+                format!(
+                    "Cannot divide by multi-unit ratio ({other}); denominator must be a single unit term."
+                ),
+            ));
+        };
+        if c.is_zero() {
             return Err(ArithError::new(
                 ArithErrorCategory::DivisionByZero,
                 format!("Cannot divide ratio ({self}) by zero ratio ({other})."),
             ));
         }
-        let num = self.numerator.mul(&other.denominator);
-        let den = self.denominator.mul(&other.numerator);
-        let top = self.top_unit.pair(&other.bottom_unit)?;
-        let bottom = self.bottom_unit.pair(&other.top_unit)?;
-        Self::rate(num, den, top, bottom)
+        let mut terms: BTreeMap<(Unit, Unit), (SignedCount, SignedCount)> = BTreeMap::new();
+        for ((top1, bot1), (a, b)) in &self.terms {
+            let num = a.mul(d);
+            let den = b.mul(c);
+            let top = top1.pair(bot2)?;
+            let bottom = bot1.pair(top2)?;
+            let key = (top, bottom);
+            if let Some((ex_n, ex_d)) = terms.get(&key) {
+                let sum = add_fraction_pair((ex_n, ex_d), (&num, &den));
+                terms.insert(key, sum);
+            } else {
+                terms.insert(key, (num, den));
+            }
+        }
+        Ok(Self { terms })
     }
 
     /// Explicit, opt-in cancellation of a specific positive single-grain (or bare)
-    /// [`Amount`] from both numerator and denominator (`cancel 10 in (20/40)` → `2/4`,
-    /// `cancel 1tick in (470/10 px·tick/tick)` → `470/10 px`,
+    /// [`Amount`] from both numerator and denominator of every term (`cancel 10 in (20/40)` →
+    /// `2/4`, `cancel 1tick in (470/10 px·tick/tick)` → `470/10 px`,
     /// `cancel 10tick in (470/10 px·tick/tick)` → `47/1 px`,
     /// `cancel 1mm in (20/40 mm/mm)` → bare `20/40`).
     ///
     /// Fails cleanly if the numeric factor does not evenly divide both numerator and
-    /// denominator, or if the unit does not appear in both top and bottom units with
-    /// at least the requested exponent. Preserves numerator and denominator signs.
+    /// denominator of every term, or if the unit does not appear in both top and bottom
+    /// units of every term with at least the requested exponent. Preserves signs.
     pub fn cancel(&self, factor: &Amount) -> ArithResult<Self> {
         let (unit, count) = require_positive_single_grain(factor, "Cancelled factor")?;
-        let (num_q, num_r) = self.numerator.magnitude().div_rem_nonzero(count);
-        let (den_q, den_r) = self.denominator.magnitude().div_rem_nonzero(count);
-        if !num_r.is_zero() || !den_r.is_zero() {
-            return Err(ArithError::new(
-                ArithErrorCategory::InvalidInput,
-                format!(
-                    "Cannot cancel ({factor}) in ({self}): numeric factor {count} does not evenly divide both {} and {}.",
-                    self.numerator, self.denominator,
-                ),
-            ));
+        let mut terms: BTreeMap<(Unit, Unit), (SignedCount, SignedCount)> = BTreeMap::new();
+        for ((top_unit, bottom_unit), (numerator, denominator)) in &self.terms {
+            let (num_q, num_r) = numerator.magnitude().div_rem_nonzero(count);
+            let (den_q, den_r) = denominator.magnitude().div_rem_nonzero(count);
+            if !num_r.is_zero() || !den_r.is_zero() {
+                return Err(ArithError::new(
+                    ArithErrorCategory::InvalidInput,
+                    format!(
+                        "Cannot cancel ({factor}) in ({self}): numeric factor {count} does not evenly divide both {numerator} and {denominator}."
+                    ),
+                ));
+            }
+            let Some(new_top) = top_unit.strip_factors(unit) else {
+                return Err(ArithError::new(
+                    ArithErrorCategory::GrainMismatch,
+                    format!(
+                        "Cannot cancel ({factor}) in ({self}): unit \"{unit}\" must appear in both numerator ({top_unit}) and denominator ({bottom_unit})."
+                    ),
+                ));
+            };
+            let Some(new_bottom) = bottom_unit.strip_factors(unit) else {
+                return Err(ArithError::new(
+                    ArithErrorCategory::GrainMismatch,
+                    format!(
+                        "Cannot cancel ({factor}) in ({self}): unit \"{unit}\" must appear in both numerator ({top_unit}) and denominator ({bottom_unit})."
+                    ),
+                ));
+            };
+            let key = (new_top, new_bottom);
+            let reduced_pair = (
+                SignedCount::from_parts(numerator.is_negative(), num_q),
+                SignedCount::from_parts(denominator.is_negative(), den_q),
+            );
+            if let Some((ex_n, ex_d)) = terms.get(&key) {
+                let sum = add_fraction_pair((ex_n, ex_d), (&reduced_pair.0, &reduced_pair.1));
+                terms.insert(key, sum);
+            } else {
+                terms.insert(key, reduced_pair);
+            }
         }
-        let Some(new_top) = self.top_unit.strip_factors(unit) else {
-            return Err(ArithError::new(
-                ArithErrorCategory::GrainMismatch,
-                format!(
-                    "Cannot cancel ({factor}) in ({self}): unit \"{unit}\" must appear in both numerator ({}) and denominator ({}).",
-                    self.top_unit, self.bottom_unit,
-                ),
-            ));
-        };
-        let Some(new_bottom) = self.bottom_unit.strip_factors(unit) else {
-            return Err(ArithError::new(
-                ArithErrorCategory::GrainMismatch,
-                format!(
-                    "Cannot cancel ({factor}) in ({self}): unit \"{unit}\" must appear in both numerator ({}) and denominator ({}).",
-                    self.top_unit, self.bottom_unit,
-                ),
-            ));
-        };
-        Ok(Self {
-            numerator: SignedCount::from_parts(self.numerator.is_negative(), num_q),
-            denominator: SignedCount::from_parts(self.denominator.is_negative(), den_q),
-            top_unit: new_top,
-            bottom_unit: new_bottom,
-        })
+        Ok(Self { terms })
     }
 
-    /// Explicit, opt-in simplification to lowest terms with a positive denominator,
-    /// returning `(simplified_ratio, dropped_scale_factor)`. Never cancels units.
+    /// Explicit, opt-in simplification of every term to lowest terms with a positive
+    /// denominator, returning `(simplified_ratio, common_dropped_factor)`. Never cancels units.
     pub fn simplify(&self) -> (Self, Count) {
-        let g = Count::gcd(self.numerator.magnitude(), self.denominator.magnitude());
-        let (num_mag, den_mag) = if g.is_zero() || g.is_one() {
-            (
-                self.numerator.magnitude().clone(),
-                self.denominator.magnitude().clone(),
-            )
-        } else {
-            (
-                self.numerator.magnitude().div_rem_nonzero(&g).0,
-                self.denominator.magnitude().div_rem_nonzero(&g).0,
-            )
-        };
-        let result_neg = self.numerator.is_negative() != self.denominator.is_negative();
-        let reduced = Self {
-            numerator: SignedCount::from_parts(result_neg, num_mag),
-            denominator: SignedCount::from_count(den_mag),
-            top_unit: self.top_unit.clone(),
-            bottom_unit: self.bottom_unit.clone(),
-        };
-        let factor = if g.is_zero() { Count::one() } else { g };
-        (reduced, factor)
-    }
-
-    fn format_units(&self) -> String {
-        if self.bottom_unit.is_bare() {
-            self.top_unit.to_string()
-        } else if self.bottom_unit.factors().len() == 1 {
-            format!("{}/{}", self.top_unit, self.bottom_unit)
-        } else {
-            format!("{}/({})", self.top_unit, self.bottom_unit)
+        let mut terms = BTreeMap::new();
+        let mut common_factor: Option<Count> = None;
+        for (key, (numerator, denominator)) in &self.terms {
+            let g = Count::gcd(numerator.magnitude(), denominator.magnitude());
+            let (num_mag, den_mag) = if g.is_zero() || g.is_one() {
+                (
+                    numerator.magnitude().clone(),
+                    denominator.magnitude().clone(),
+                )
+            } else {
+                (
+                    numerator.magnitude().div_rem_nonzero(&g).0,
+                    denominator.magnitude().div_rem_nonzero(&g).0,
+                )
+            };
+            let result_neg = numerator.is_negative() != denominator.is_negative();
+            terms.insert(
+                key.clone(),
+                (
+                    SignedCount::from_parts(result_neg, num_mag),
+                    SignedCount::from_count(den_mag),
+                ),
+            );
+            let term_factor = if g.is_zero() { Count::one() } else { g };
+            common_factor = Some(match common_factor {
+                None => term_factor,
+                Some(prev) => Count::gcd(&prev, &term_factor),
+            });
         }
+        (Self { terms }, common_factor.unwrap_or_else(Count::one))
     }
 }
 
 impl fmt::Display for Ratio {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.denominator == SignedCount::one() && !self.bottom_unit.is_bare() {
-            write!(f, "{} {}", self.numerator, self.format_units())?;
-        } else {
-            write!(f, "{}/{}", self.numerator, self.denominator)?;
-            if !self.top_unit.is_bare() || !self.bottom_unit.is_bare() {
-                write!(f, " {}", self.format_units())?;
+        for (idx, ((top, bottom), (num, den))) in self.terms.iter().enumerate() {
+            if idx == 0 {
+                format_ratio_term(f, top, bottom, num, den)?;
+            } else if num.is_negative() && !den.is_negative() {
+                write!(f, " - ")?;
+                format_ratio_term(f, top, bottom, &num.negate(), den)?;
+            } else {
+                write!(f, " + ")?;
+                format_ratio_term(f, top, bottom, num, den)?;
             }
         }
         Ok(())

@@ -1642,6 +1642,55 @@ fn bridge_rza_zero_law_derivations_and_impossible_child() {
 }
 
 #[test]
+fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
+    let src = r#"
+        let mixed = 1/5 + 11 + 1a2b + 33f
+        let poly = (1/2) * ((4 + 1dx) * (4 + 1dx))
+        let poly_clean = simplify poly
+        let half_sum = (1a + 1b) / 2
+        let uncollapsed = 5px + ((47px / 10tick) * 20tick)
+        let scaled_terms = (20 / 40) * 1px + (10 / 20) * 1tick
+        let partial = cancel 10 in scaled_terms
+        let neg_den_sum = (1/2) * 1px + (3 / -4) * 1tick
+        show mixed
+        show poly
+        show poly_clean
+        show half_sum
+        show uncollapsed
+        show partial
+        show neg_den_sum
+        show direction (1/2 - 1px)
+        check same_proportion(poly, poly_clean)
+        check (1/4) * 1px + (1/3) * 1tick < (1/2) * 1px + (2/3) * 1tick
+    "#;
+    let report = run_source(src).unwrap();
+    assert_eq!(report.checks_passed, 2);
+    assert_eq!(
+        report.outputs,
+        vec![
+            "56/5 + 1/1 a2b + 33/1 f",
+            "16/2 + 8/2 dx + 1/2 dx^2",
+            "8/1 + 4/1 dx + 1/2 dx^2",
+            "1/2 a + 1/2 b",
+            "5/1 px + 940/10 px·tick/tick",
+            "2/4 px + 1/2 tick",
+            "1/2 px + 3/-4 tick",
+            "incomparable",
+        ]
+    );
+
+    // Dividing by a multi-unit sum is still rejected cleanly.
+    assert!(run_source("show 1 / (1a + 1b)\n").is_err());
+    // Opposing multi-term ratio ordering fails cleanly.
+    assert!(
+        run_source("check (1/2) * 1px + (2/3) * 1tick < (1/4) * 1px + (3/4) * 1tick\n").is_err()
+    );
+    // Expand + compact round-trip cleanly.
+    let expanded = expand_source(src).unwrap();
+    assert_eq!(run_source(&expanded).unwrap().checks_passed, 2);
+}
+
+#[test]
 fn lang_source_contains_zero_float_types() {
     let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in fs::read_dir(&src_dir).unwrap() {

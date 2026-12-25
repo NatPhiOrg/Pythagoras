@@ -109,10 +109,11 @@ Layer 1 (`pythagoras-arith`) implements the standalone exact discrete arithmetic
   - `0 ≤ remainder < step`.
   - Examples: `measure(47mm, 10mm)` → `4` steps, `7mm` leftover; `measure(-47mm, 10mm)` → `-5` steps, `3mm` leftover.
   - Refining every grain through a `GrainTable` keeps `steps` identical and scales `remainder` by the complete unit's multiplier (`cm -> mm` scales by `10`; `cm^2 -> mm^2` scales by `100`).
-- **`Ratio`** represents an exact **unreduced** pair `numerator / denominator` (`denominator != 0`) carrying top and bottom `Unit`s (for example `20/40 mm/mm`, `47/10`, `47/10 px/tick`, `10/-5 px/tick`):
-  - Neither common numeric factors, negative denominator signs, nor matching units are ever silently altered (`20/40` stays `20/40`; `10/-5` stays `10/-5`; `20mm / 40mm` stays `20/40 mm/mm`).
+- **`Ratio`** represents an exact **unreduced** multi-term sum over `(top_unit, bottom_unit)` pairs with non-zero denominators (for example `20/40 mm/mm`, `47/10`, `47/10 px/tick`, `10/-5 px/tick`, `56/5 + 1/1 a + 33/1 f`, `16/2 + 8/2 dx + 1/2 dx^2`):
+  - Neither common numeric factors, negative denominator signs, nor matching units are ever silently altered (`20/40` stays `20/40`; `10/-5` stays `10/-5`; `20mm / 40mm` stays `20/40 mm/mm`; `5px + (47px / 10tick) * 20tick` stays `5/1 px + 940/10 px·tick/tick` until you explicitly `cancel`).
+  - Matching `(top_unit, bottom_unit)` terms add and subtract directly without auto-reduction, while different unit pairs stay distinct; multiplication distributes across all terms; division distributes across any multi-term numerator by any single-term non-zero denominator (`(1a + 1b) / 2` → `1/2 a + 1/2 b`, while dividing by a multi-unit sum `1 / (1a + 1b)` is rejected cleanly).
   - Under stored equality (`==`), ratios with different unreduced denominators, signs, or units—such as `8/6` and `16/12`, `20/40` and `1/2`, `10/-5` and `-10/5`, or `20/40 mm/mm` and `20/40 tick/tick`—are genuinely distinct. In particular, unreduced ratio addition (`+`) is associative up to `same_proportion`, not stored equality (`(1/2 + 1/2) + 1/3 = 16/12` whereas `1/2 + (1/2 + 1/3) = 8/6`).
-  - Proportional comparison (`same_proportion`, `compare_proportion`, and `<`/`<=`/`>`/`>=` on ratios) checks `A × D` against `C × B` directly (accounting for denominator sign) on matching-unit ratios without altering either ratio; therefore `1/2 <= 2/4` and `1/2 >= 2/4` both hold even while `1/2 != 2/4`. Under a `GrainTable`, a ratio like `1cm / 2cm` resolves to `10/20 mm/mm` (proportion survives; raw unreduced pair scales by the unit multiplier).
+  - Proportional comparison (`same_proportion`, `compare_proportion`, and `<`/`<=`/`>`/`>=` on ratios) requires matching recorded `(top_unit, bottom_unit)` pairs and checks `A × D` against `C × B` on every term (accounting for denominator sign) without altering either ratio; therefore `1/2 <= 2/4` and `1/2 >= 2/4` both hold even while `1/2 != 2/4`, and opposing multi-term directions return `incomparable` / fail ordering cleanly. Under a `GrainTable`, a ratio like `1cm / 2cm` resolves to `10/20 mm/mm` (proportion survives; raw unreduced pair scales by the unit multiplier).
 - **`repeat(times, initial, step_fn)`** runs a finite transition `times` whole steps.
 
 ### 3.5 Why Units and Factors Never Cancel Silently (`cancel` & `simplify`)
@@ -204,7 +205,7 @@ Every arithmetic expression in `.ptg` evaluates to one of seven distinct runtime
 | `Difference` | `+0`, `+0px`, `+1a`, `-1a`, `+0px + 2tick`, `-1a + 1b` | Signed directed change; kept strictly separate from `Amount` and always displays a leading `+` or `-` sign so it never looks identical to an `Amount`. |
 | `Direction` | `down`, `same`, `up`, `incomparable` | Three-way outcome from `direction <expr>`. |
 | `Measurement` | `4 step(s) of (10mm) with (7mm) leftover` | Euclidean division result (`steps of` → `Difference`; `remainder of` → `Amount`). |
-| `Ratio` | `20/40`, `8/1`, `47/1 px`, `47/10 px/tick`, `16/25 px^2/px^2` | Unreduced `numerator / denominator` (`denominator != 0`); units never cancel silently. |
+| `Ratio` | `20/40`, `8/1`, `47/1 px`, `47/10 px/tick`, `56/5 + 1/1 a + 33/1 f` | Unreduced multi-term ratio over `(top_unit, bottom_unit)` pairs (`denominator != 0`); units never cancel silently. |
 | `Extension` | `11 - 10*i`, `16 + 8*dx`, `1 + 0*t` | Canonicalized pair `a + b * t` obeying `t^2 = k`; `base of` and `<sym> of` always return `Ratio`. |
 | `List` | `[1px, 2px, 3px]`, `[]` | Finite 0-based ordered list, shared via `Rc<Vec<Value>>` for O(1) indexing. |
 

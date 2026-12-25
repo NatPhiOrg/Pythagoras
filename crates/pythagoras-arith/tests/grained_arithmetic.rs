@@ -393,7 +393,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     // Matching denominators stay uninflated: 1/10 + 2/10 = 3/10.
     let a = Ratio::new(1i64, 10u64).unwrap();
     let b = Ratio::new(2i64, 10u64).unwrap();
-    assert_eq!(a.add(&b).unwrap().to_string(), "3/10");
+    assert_eq!(a.add(&b).to_string(), "3/10");
 
     // Compound rates use ordinary Unit pairs and preserve every unit without cancellation.
     let px = Unit::of("px").unwrap();
@@ -474,10 +474,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     )
     .unwrap();
     assert_eq!(zero_px_speed.to_string(), "0/10 px/tick");
-    assert_eq!(
-        zero_px_speed.add(&speed).unwrap().to_string(),
-        "47/10 px/tick"
-    );
+    assert_eq!(zero_px_speed.add(&speed).to_string(), "47/10 px/tick");
     let horiz_spread = Ratio::between(
         Amount::of(0u64, px.pow(2).unwrap()),
         Amount::of(9u64, px.pow(2).unwrap()),
@@ -487,18 +484,43 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     let multi_zero = Amount::grain(0u64, "px")
         .unwrap()
         .add(&Amount::grain(0u64, "tick").unwrap());
+    // Multi-grain numerator divides cleanly by a single-grain denominator,
+    // while dividing by a multi-grain denominator is still rejected cleanly.
     assert_eq!(
-        Ratio::between(multi_zero, Amount::grain(10u64, "tick").unwrap())
+        Ratio::between(multi_zero.clone(), Amount::grain(10u64, "tick").unwrap())
+            .unwrap()
+            .to_string(),
+        "0/10 px/tick + 0/10 tick/tick"
+    );
+    let multi_nonzero = Amount::grain(1u64, "px")
+        .unwrap()
+        .add(&Amount::grain(1u64, "tick").unwrap());
+    assert_eq!(
+        Ratio::between(Amount::grain(10u64, "tick").unwrap(), multi_nonzero)
             .unwrap_err()
             .category,
         ArithErrorCategory::InvalidInput
     );
-    // Dimensionless unit-mismatch error says "dimensionless", never empty quotes.
+    // Dimensionless unit-mismatch comparison error says "dimensionless", never empty quotes.
     let dim_err = Ratio::new(1i64, 2i64)
         .unwrap()
-        .add(&Ratio::rate(1i64, 1i64, px, Unit::bare()).unwrap())
+        .compare_proportion(&Ratio::rate(1i64, 1i64, px, Unit::bare()).unwrap())
         .unwrap_err();
     assert!(dim_err.to_string().contains("\"dimensionless\""));
+
+    // Multi-term ratios keep distinct unit pairs separate and distribute multiplication.
+    let mixed_ratio = Ratio::new(1i64, 5i64)
+        .unwrap()
+        .add(&Ratio::from_quantity(Amount::bare(11u64)))
+        .add(&Ratio::from_quantity(Amount::grain(1u64, "a2b").unwrap()))
+        .add(&Ratio::from_quantity(Amount::grain(33u64, "f").unwrap()));
+    assert_eq!(mixed_ratio.to_string(), "56/5 + 1/1 a2b + 33/1 f");
+    assert_eq!(mixed_ratio.direction(), Some(Direction::Up));
+    let opposing_ratio = Ratio::new(1i64, 2i64)
+        .unwrap()
+        .sub(&Ratio::from_quantity(Amount::grain(1u64, "px").unwrap()));
+    assert_eq!(opposing_ratio.to_string(), "1/2 - 1/1 px");
+    assert_eq!(opposing_ratio.direction(), None);
 
     // Measuring a zero of the wrong grain fails with GrainMismatch.
     assert_eq!(
@@ -531,13 +553,13 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     assert_eq!(neg_den.to_string(), "10/-5 px/tick");
     assert_ne!(neg_den, neg_num);
     assert!(neg_den.same_proportion(&neg_num).unwrap());
-    assert_eq!(neg_den.direction(), Direction::Down);
+    assert_eq!(neg_den.direction(), Some(Direction::Down));
     assert_eq!(
         Ratio::new(1i64, -2i64)
             .unwrap()
             .compare_proportion(&Ratio::new(1i64, 2i64).unwrap())
             .unwrap(),
-        Direction::Down
+        Some(Direction::Down)
     );
     let (norm, norm_factor) = neg_den.simplify();
     assert_eq!(norm.to_string(), "-2 px/tick");
