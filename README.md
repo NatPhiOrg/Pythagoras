@@ -13,10 +13,10 @@ It is a non-standard framework that approaches mathematical foundations differen
 - **Precision and exactness:** Every integer, directed difference, measurement, and ratio is kept exact to arbitrary size—zero rounding error, zero floating-point drift, and zero silent truncation.
 - **Integer-based geometry:** The traditional view is that geometry requires irrational numbers, continuous space, and trigonometry. Pythagoras shows otherwise: working directly with squared distances (quadrance, `px^2`) and squared-distance ratios (spread, `px^2/px^2`) solves triangles and discrete grids using only exact integers and ratios (while signed differences keep orientation whenever direction matters).
 - **Precise meaning for `√2` and `i`:** One algebraic rule (`t^2 = k`) on exact pairs of integer ratios `a + b * t` gives both without infinite decimals or a continuum:
-  - **`t^2 = 2`:** exact `√2` ([see spec](docs/SPEC.md#36-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext))
-  - **`i^2 = -1`:** exact complex arithmetic ([see spec](docs/SPEC.md#36-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext))
-- **Algebraic calculus without limits:** Evaluating a polynomial with `1dx` kept as an ordinary grain preserves all polynomial information with zero truncation ([see spec](docs/SPEC.md#36-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext)).
-- **Units and ratios that never silently collapse:** Every quantity keeps its grain even at zero, and ratios keep both their numeric denominators and their units until you explicitly choose to reduce or cancel them ([see spec](docs/SPEC.md#35-why-units-and-factors-never-cancel-silently-cancel--simplify)).
+  - **`t^2 = 2`:** exact `√2` ([see spec](docs/SPEC.md#37-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext))
+  - **`i^2 = -1`:** exact complex arithmetic ([see spec](docs/SPEC.md#37-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext))
+- **Algebraic calculus without limits:** Evaluating a polynomial with `1dx` kept as an ordinary grain preserves all polynomial information with zero truncation ([see spec](docs/SPEC.md#37-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext)).
+- **Units and ratios that never silently collapse or scale:** Every quantity keeps its grain even at zero, and ratios keep their units and denominators distinct—never silently cancelling units or assuming scale-invariance up (`3/5 → 9/15`) or down (`6/10 → 3/5`)—until you explicitly choose `cancel`, `combine`, or `simplify` ([see spec](docs/SPEC.md#36-why-ratios-never-scale-silently-scale-invariance-combine--simplify)).
 - **Machine-checked zero-law proofs:** Declare any algebraic space—non-commutative, non-associative, or ordinary arithmetic—and check proofs step by step in both terse machine form and expanded plain English (`ptg expand`).
 
 ---
@@ -73,9 +73,10 @@ Each core arithmetic operation is an exact, finite algorithm:
 - **Bounded Repetition (`repeat`):** Runs a finite step rule an exact whole number of times (`repeat 5 times from 0mm with x -> x + 10mm`).
 - **Exact Measurement (`measure` — Euclidean Division):** Measuring a single-grain total `X` by a positive same-grain step `D` asks how many whole copies of `D` stay underneath `X`, plus the non-negative leftover `R` (`0 ≤ R < D`).
   - *Example:* `47mm` measured by `10mm` gives `4` steps with `7mm` leftover; `-47mm` by `10mm` gives `-5` steps underneath with `3mm` leftover.
-- **Exact Ratios & Explicit Cancellation (`/`, `cancel`, `simplify`):** Ratios `(a / b)` with `b ≠ 0` preserve their unreduced numeric denominators, denominator signs, and top/bottom units (`20mm/40mm`, `47px/10tick`, `42/3y`, `10px/-5tick`). Neither numeric factors nor matching units are ever silently cancelled:
+- **Exact Ratios, Scale-Invariance & Explicit Cancellation (`/`, `combine`, `simplify`, `cancel`):** Ratios `(a / b)` with `b ≠ 0` preserve their unreduced denominators, denominator signs, and top/bottom units (`20mm/40mm`, `47px/10tick`, `42/3y`, `1/3 + 2/4`, `33x + 14y + 33/4q`). Neither units nor denominators are ever silently cancelled or scaled ([see spec](docs/SPEC.md#36-why-ratios-never-scale-silently-scale-invariance-combine--simplify)):
+  - Use **`combine r`** to explicitly align matching-unit terms onto their least common denominator (`combine (1/3 + 2/4)` → `10/12`, `combine (11 + 1/5)` → `56/5`) without reducing single terms.
+  - Use **`simplify r`** for full scale-invariance: combining matching-unit terms and reducing to lowest terms with positive denominators (leaving units untouched).
   - Use **`cancel <amount> in <ratio>`** to explicitly cancel a chosen unit (`cancel 1tick in raw`), a partial numeric factor (`cancel 10 in (20 / 40)` → `2/4`), both (`cancel 10tick in raw`), or matching units into a bare ratio (`cancel 1mm in (20mm / 40mm)` → `20/40`).
-  - Use **`simplify r`** for full numeric reduction to lowest terms (with positive denominator, leaving units untouched).
 
 ---
 

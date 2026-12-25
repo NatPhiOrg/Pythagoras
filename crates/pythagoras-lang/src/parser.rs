@@ -120,6 +120,7 @@ fn is_reserved_word(word: &str) -> bool {
             | "with"
             | "map"
             | "zip"
+            | "combine"
             | "simplify"
             | "cancel"
             | "in"
@@ -905,6 +906,7 @@ impl Parser {
 
     fn parse_arith_unary(&mut self) -> LangResult<ArithExpr> {
         let has_prefix = matches!(self.peek().kind, TokenKind::Plus | TokenKind::Minus)
+            || self.at_word("combine")
             || self.at_word("simplify")
             || self.at_word("direction")
             || matches!(
@@ -921,6 +923,7 @@ impl Parser {
         enum UnaryPrefix {
             Pos(usize),
             Neg(usize),
+            Combine(usize),
             Simplify(usize),
             Direction(usize),
             PropOf(usize, String),
@@ -935,6 +938,8 @@ impl Parser {
             } else if matches!(self.peek().kind, TokenKind::Minus) {
                 self.advance();
                 prefixes.push(UnaryPrefix::Neg(line));
+            } else if self.consume_word("combine") {
+                prefixes.push(UnaryPrefix::Combine(line));
             } else if self.consume_word("simplify") {
                 prefixes.push(UnaryPrefix::Simplify(line));
             } else if self.consume_word("direction") {
@@ -963,6 +968,7 @@ impl Parser {
             let line = match &prefix {
                 UnaryPrefix::Pos(l)
                 | UnaryPrefix::Neg(l)
+                | UnaryPrefix::Combine(l)
                 | UnaryPrefix::Simplify(l)
                 | UnaryPrefix::Direction(l)
                 | UnaryPrefix::PropOf(l, _) => *l,
@@ -974,6 +980,10 @@ impl Parser {
                     inner: Box::new(expr),
                 },
                 UnaryPrefix::Neg(line) => ArithExpr::Neg {
+                    line,
+                    inner: Box::new(expr),
+                },
+                UnaryPrefix::Combine(line) => ArithExpr::Combine {
                     line,
                     inner: Box::new(expr),
                 },
@@ -1951,6 +1961,7 @@ fn arith_expr_height(root: &ArithExpr) -> usize {
             ArithExpr::Int { .. } | ArithExpr::Grained { .. } | ArithExpr::Var { .. } => {}
             ArithExpr::Pos { inner, .. }
             | ArithExpr::Neg { inner, .. }
+            | ArithExpr::Combine { inner, .. }
             | ArithExpr::Simplify { inner, .. }
             | ArithExpr::Direction { inner, .. }
             | ArithExpr::PropOf { inner, .. } => stack.push((inner, next)),

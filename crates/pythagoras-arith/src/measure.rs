@@ -1,15 +1,18 @@
-//! Exact measurement (Euclidean division), unreduced ratios, and bounded repetition.
+//! Exact measurement (Euclidean division), unreduced recorded ratios, and bounded repetition.
 //!
 //! - [`measure`] divides any single-grain [`Amount`] or [`Difference`] by a positive
 //!   same-grain step, returning exact whole steps and non-negative leftover.
-//! - [`Ratio`] is an exact **unreduced** pair `A / B` (`B != 0`) with top and bottom
-//!   [`Unit`]s (`20/40`, `47px/10tick`, `42/3y`). Common numeric factors are never silently
-//!   divided out; [`Ratio::simplify`] is strictly opt-in.
+//! - [`Ratio`] is an exact **unreduced** sum over `(bottom_unit, top_unit, denominator)`
+//!   records (`20/40`, `47px/10tick`, `42/3y`, `1/3 + 2/4`, `33x + 14y + 33/4q`). Neither
+//!   downward reduction nor upward common-denominator scaling happens silently:
+//!   [`Ratio::combine`] aligns matching-unit terms via least common multiple,
+//!   [`Ratio::simplify`] combines and reduces to lowest terms, and [`Ratio::cancel`]
+//!   removes a chosen factor or matching unit explicitly.
 //! - [`repeat`] runs any finite step function a declared [`Count`] of times.
 
 use core::cmp::Ordering;
 use core::fmt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{ArithError, ArithErrorCategory, ArithResult};
 use crate::grain::Unit;
@@ -108,30 +111,54 @@ pub fn measure(total: impl Into<Difference>, step: &Amount) -> ArithResult<Measu
     })
 }
 
-/// An exact, **unreduced** multi-term ratio over `(top_unit, bottom_unit)` pairs
-/// (for example `20/40`, `47px/10tick`, `42/3y`, `10px/-5tick`, `56/5 + 1a/1 + 33f/1`,
-/// `16/2 + 8dx/2 + 1dx^2/2`).
-///
-/// Every term carries a non-zero denominator and its own `(top_unit, bottom_unit)` pair.
-/// Neither numeric factors, denominator signs, nor matching units are ever silently
-/// altered (`20/40 != 1/2`, `10/-5 != -10/5`, `5px/1 + 940px·tick/10tick` stays
-/// separate). Use [`Ratio::same_proportion`] or [`Ratio::compare_proportion`] to compare
-/// proportions, [`Ratio::cancel`] to cancel a specific factor or unit, and
-/// [`Ratio::simplify`] to reduce terms to lowest terms with positive denominators.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Ratio {
-    terms: BTreeMap<(Unit, Unit), (SignedCount, SignedCount)>,
+/// Maximum number of distinct `(bottom_unit, top_unit, denominator)` terms permitted in a
+/// single [`Ratio`] before requiring explicit [`Ratio::combine`] or [`Ratio::simplify`].
+pub const MAX_RATIO_TERMS: usize = 100_000;
+
+/// Recorded denominator of a single term inside a [`Ratio`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Denominator {
+    /// A plain quantity that has never undergone division (for example `33x` or `11`),
+    /// always paired with a bare bottom unit.
+    Plain,
+    /// An explicitly recorded non-zero denominator count (for example `/1`, `/2`, `/4q`,
+    /// or `/-5tick`).
+    Recorded(SignedCount),
 }
 
-fn add_fraction_pair(
-    (a, b): (&SignedCount, &SignedCount),
-    (c, d): (&SignedCount, &SignedCount),
-) -> (SignedCount, SignedCount) {
-    if b == d {
-        (a.add(c), b.clone())
-    } else {
-        (a.mul(d).add(&c.mul(b)), b.mul(d))
+impl Denominator {
+    /// Returns `true` if this denominator is a recorded negative count.
+    pub fn is_negative(&self) -> bool {
+        matches!(self, Self::Recorded(d) if d.is_negative())
     }
+
+    /// Returns the effective signed denominator count (`+1` for [`Denominator::Plain`]).
+    pub fn effective_count(&self) -> SignedCount {
+        match self {
+            Self::Plain => SignedCount::one(),
+            Self::Recorded(d) => d.clone(),
+        }
+    }
+}
+
+/// An exact, **unreduced** multi-term ratio over `(bottom_unit, top_unit, denominator)`
+/// records (for example `20/40`, `47px/10tick`, `42/3y`, `1/3 + 2/4`, `33x + 14y + 33/4q`,
+/// `16/2 + 4/3 + 1/7 + 8dx/2 + 1dx/3 + 1dx^2/2`).
+///
+/// Every term keeps its own `(bottom_unit, top_unit)` pair and its own [`Denominator`]
+/// (`Plain` for untouched quantities, or `Recorded(d)` for explicit non-zero denominators).
+/// Neither downward simplification (`2/6 -> 1/3`), upward scaling (`1/2 + 1/3 -> 5/6`),
+/// denominator signs (`10/-5 != -10/5`), nor matching units (`20mm/40mm`) are ever silently
+/// altered. Only terms with identical units and identical denominators accumulate directly,
+/// keeping `+` and `*` strictly commutative, associative, and distributive under stored `==`.
+///
+/// Use [`Ratio::combine`] to align matching-unit terms onto their least common denominator,
+/// [`Ratio::simplify`] to combine and reduce to lowest terms with positive denominators,
+/// [`Ratio::cancel`] to remove a specific factor or unit, and [`Ratio::same_proportion`] /
+/// [`Ratio::compare_proportion`] to compare rational values across matching unit domains.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Ratio {
+    terms: BTreeMap<(Unit, Unit, Denominator), SignedCount>,
 }
 
 fn term_direction(num: &SignedCount, den: &SignedCount) -> Direction {
@@ -184,21 +211,32 @@ fn format_ratio_term(
     f: &mut fmt::Formatter<'_>,
     top: &Unit,
     bottom: &Unit,
+    den: &Denominator,
     num: &SignedCount,
-    den: &SignedCount,
 ) -> fmt::Result {
-    if top.is_bare() {
-        write!(f, "{num}")?;
-    } else {
-        write!(f, "{num}{top}")?;
-    }
-    write!(f, "/")?;
-    if bottom.is_bare() {
-        write!(f, "{den}")
-    } else if bottom.factors().len() == 1 {
-        write!(f, "{den}{bottom}")
-    } else {
-        write!(f, "({den}{bottom})")
+    match den {
+        Denominator::Plain => {
+            if top.is_bare() {
+                write!(f, "{num}")
+            } else {
+                write!(f, "{num}{top}")
+            }
+        }
+        Denominator::Recorded(d) => {
+            if top.is_bare() {
+                write!(f, "{num}")?;
+            } else {
+                write!(f, "{num}{top}")?;
+            }
+            write!(f, "/")?;
+            if bottom.is_bare() {
+                write!(f, "{d}")
+            } else if bottom.factors().len() == 1 {
+                write!(f, "{d}{bottom}")
+            } else {
+                write!(f, "({d}{bottom})")
+            }
+        }
     }
 }
 
@@ -230,25 +268,28 @@ impl Ratio {
             ));
         }
         let mut terms = BTreeMap::new();
-        terms.insert((top_unit, bottom_unit), (numerator, denominator));
+        terms.insert(
+            (bottom_unit, top_unit, Denominator::Recorded(denominator)),
+            numerator,
+        );
         Ok(Self { terms })
     }
 
     /// Lift any [`Amount`] or [`Difference`] (single-grain or multi-grain) into a [`Ratio`]
-    /// with denominator `1` on every unit term.
+    /// keeping every term as a plain, undivided quantity ([`Denominator::Plain`]).
     pub fn from_quantity(qty: impl Into<Difference>) -> Self {
         let diff = qty.into();
         let mut terms = BTreeMap::new();
         for (unit, count) in diff.terms() {
             terms.insert(
-                (unit.clone(), Unit::bare()),
-                (count.clone(), SignedCount::one()),
+                (Unit::bare(), unit.clone(), Denominator::Plain),
+                count.clone(),
             );
         }
         if terms.is_empty() {
             terms.insert(
-                (Unit::bare(), Unit::bare()),
-                (SignedCount::zero(), SignedCount::one()),
+                (Unit::bare(), Unit::bare(), Denominator::Plain),
+                SignedCount::zero(),
             );
         }
         Self { terms }
@@ -278,53 +319,90 @@ impl Ratio {
         let mut terms = BTreeMap::new();
         for (num_unit, num_count) in numerator.terms() {
             terms.insert(
-                (num_unit.clone(), den_unit.clone()),
-                (num_count.clone(), den_count.clone()),
+                (
+                    den_unit.clone(),
+                    num_unit.clone(),
+                    Denominator::Recorded(den_count.clone()),
+                ),
+                num_count.clone(),
             );
         }
         if terms.is_empty() {
             terms.insert(
-                (Unit::bare(), den_unit.clone()),
-                (SignedCount::zero(), den_count.clone()),
+                (
+                    den_unit.clone(),
+                    Unit::bare(),
+                    Denominator::Recorded(den_count.clone()),
+                ),
+                SignedCount::zero(),
             );
         }
         Ok(Self { terms })
     }
 
-    /// All `((top_unit, bottom_unit), (numerator, denominator))` terms in canonical order.
-    pub fn terms(&self) -> &BTreeMap<(Unit, Unit), (SignedCount, SignedCount)> {
+    /// All `((bottom_unit, top_unit, denominator), numerator)` entries in canonical order.
+    pub fn terms(&self) -> &BTreeMap<(Unit, Unit, Denominator), SignedCount> {
         &self.terms
     }
 
-    /// If this ratio carries exactly one `(top_unit, bottom_unit)` term, return
-    /// `Some((top_unit, bottom_unit, numerator, denominator))`.
-    pub fn single_term(&self) -> Option<(&Unit, &Unit, &SignedCount, &SignedCount)> {
+    /// If this ratio carries exactly one stored term, return
+    /// `Some((top_unit, bottom_unit, denominator, numerator))`.
+    pub fn single_term(&self) -> Option<(&Unit, &Unit, &Denominator, &SignedCount)> {
         if self.terms.len() == 1 {
-            self.terms
-                .iter()
-                .next()
-                .map(|((t, b), (n, d))| (t, b, n, d))
+            self.terms.iter().next().map(|((b, t, d), n)| (t, b, d, n))
         } else {
             None
         }
     }
 
-    /// Returns `true` if this ratio has a single dimensionless (`1 / 1`) term.
+    /// Returns `true` if this ratio has a single dimensionless term.
     pub fn is_bare_single(&self) -> bool {
         matches!(self.single_term(), Some((t, b, _, _)) if t.is_bare() && b.is_bare())
     }
 
-    /// Returns `true` if every term's numerator is zero.
-    pub fn is_zero(&self) -> bool {
-        self.terms.values().all(|(num, _)| num.is_zero())
+    /// Returns `true` if every recorded term is dimensionless (`top` and `bottom` both bare).
+    pub fn is_dimensionless(&self) -> bool {
+        self.terms
+            .keys()
+            .all(|(b, t, _)| b.is_bare() && t.is_bare())
     }
 
-    /// Overall sign direction of this ratio (`Some(Down)`, `Some(Same)`, `Some(Up)`),
-    /// or `None` when different unit terms have opposing signs.
+    /// Returns `true` if every individually recorded term has a zero numerator
+    /// (`0/2 + 0/4` is `true`, whereas `1/2 - 2/4` is `false`).
+    pub fn has_all_zero_terms(&self) -> bool {
+        self.terms.values().all(SignedCount::is_zero)
+    }
+
+    /// Returns `true` if every recorded `(bottom_unit, top_unit)` group sums to rational zero
+    /// (`true` for both `0/2 + 0/4` and `1/2 - 2/4`).
+    pub fn is_proportionally_zero(&self) -> bool {
+        self.combine().terms.values().all(SignedCount::is_zero)
+    }
+
+    /// Alias for [`Ratio::is_proportionally_zero`]: returns `true` when the represented
+    /// rational value is zero on every recorded unit pair.
+    pub fn is_zero(&self) -> bool {
+        self.is_proportionally_zero()
+    }
+
+    fn unit_groups(&self) -> BTreeMap<(Unit, Unit), (SignedCount, SignedCount)> {
+        let combined = self.combine();
+        let mut groups = BTreeMap::new();
+        for ((b, t, d), n) in combined.terms {
+            groups.insert((b, t), (n, d.effective_count()));
+        }
+        groups
+    }
+
+    /// Overall sign direction (`Some(Down)`, `Some(Same)`, `Some(Up)`) across all recorded
+    /// unit pairs after projecting each unit pair's exact rational sum (`direction(1/2 - 2/4)
+    /// = Same`, `direction(1/2 - 1/3) = Up`), or `None` when different unit pairs have
+    /// opposing signs (`1/2 - 1px`).
     pub fn direction(&self) -> Option<Direction> {
+        let groups = self.unit_groups();
         let mut saw_up = false;
         let mut saw_down = false;
-        for (num, den) in self.terms.values() {
+        for (num, den) in groups.values() {
             match term_direction(num, den) {
                 Direction::Up => saw_up = true,
                 Direction::Down => saw_down = true,
@@ -339,19 +417,25 @@ impl Ratio {
         }
     }
 
-    fn require_same_unit_pairs(&self, other: &Self, verb: &str) -> ArithResult<()> {
-        if !self.terms.keys().eq(other.terms.keys()) {
-            if let (Some((t1, b1, _, _)), Some((t2, b2, _, _))) =
-                (self.single_term(), other.single_term())
-            {
-                return Err(ArithError::new(
-                    ArithErrorCategory::GrainMismatch,
-                    format!(
-                        "Cannot {verb} ratios with different units: \"{}\" and \"{}\".",
-                        format_unit_pair_label(t1, b1),
-                        format_unit_pair_label(t2, b2),
-                    ),
-                ));
+    fn require_same_unit_groups(
+        &self,
+        other: &Self,
+        g1: &BTreeMap<(Unit, Unit), (SignedCount, SignedCount)>,
+        g2: &BTreeMap<(Unit, Unit), (SignedCount, SignedCount)>,
+        verb: &str,
+    ) -> ArithResult<()> {
+        if !g1.keys().eq(g2.keys()) {
+            if g1.len() == 1 && g2.len() == 1 {
+                if let (Some((b1, t1)), Some((b2, t2))) = (g1.keys().next(), g2.keys().next()) {
+                    return Err(ArithError::new(
+                        ArithErrorCategory::GrainMismatch,
+                        format!(
+                            "Cannot {verb} ratios with different units: \"{}\" and \"{}\".",
+                            format_unit_pair_label(t1, b1),
+                            format_unit_pair_label(t2, b2),
+                        ),
+                    ));
+                }
             }
             return Err(ArithError::new(
                 ArithErrorCategory::GrainMismatch,
@@ -363,21 +447,23 @@ impl Ratio {
         Ok(())
     }
 
-    /// Check whether `self` and `other` have matching unit pairs and represent the exact
-    /// same proportion (`A * D == C * B`) on every unit term, without discarding
-    /// resolution or signs from either ratio.
+    /// Check whether `self` and `other` have matching recorded unit pairs and represent the
+    /// exact same proportion (`A * D == C * B`) on every unit pair, without altering either
+    /// stored record.
     pub fn same_proportion(&self, other: &Self) -> ArithResult<bool> {
         Ok(self.compare_proportion(other)? == Some(Direction::Same))
     }
 
-    /// Compare two ratios with matching unit pairs via `A * D` vs `C * B` on every term
-    /// (accounting for denominator sign). Returns `Ok(None)` when multi-term ratios move
-    /// in opposing directions across different unit pairs.
+    /// Compare two ratios with matching recorded unit pairs via `A * D` vs `C * B` on every
+    /// unit pair (accounting for denominator signs and multi-denominator sums without altering
+    /// either stored record). Returns `Ok(None)` when different unit pairs disagree in direction.
     pub fn compare_proportion(&self, other: &Self) -> ArithResult<Option<Direction>> {
-        self.require_same_unit_pairs(other, "compare")?;
+        let g1 = self.unit_groups();
+        let g2 = other.unit_groups();
+        self.require_same_unit_groups(other, &g1, &g2, "compare")?;
         let mut saw_up = false;
         let mut saw_down = false;
-        for ((_, (a, b)), (_, (c, d))) in self.terms.iter().zip(other.terms.iter()) {
+        for ((_, (a, b)), (_, (c, d))) in g1.iter().zip(g2.iter()) {
             match compare_fraction_pair((a, b), (c, d)) {
                 Direction::Up => saw_up = true,
                 Direction::Down => saw_down = true,
@@ -392,50 +478,70 @@ impl Ratio {
         })
     }
 
-    /// Negate every term of this ratio (`-A/B`, keeping denominators and units).
+    /// Negate every term of this ratio (`-A/B`, keeping every denominator and unit intact).
     pub fn negate(&self) -> Self {
         let terms = self
             .terms
             .iter()
-            .map(|(k, (n, d))| (k.clone(), (n.negate(), d.clone())))
+            .map(|(k, n)| (k.clone(), n.negate()))
             .collect();
         Self { terms }
     }
 
-    /// Exact addition of two ratios: matching `(top_unit, bottom_unit)` terms add without
-    /// auto-reduction, while different unit pairs stay strictly separate.
+    /// Exact addition `self + other`: accumulates numerators strictly when both units and
+    /// recorded denominators match; keeps distinct denominators and plain quantities separate
+    /// without silent scaling (`1/2 + 1/3` stays `1/2 + 1/3`; `33x + 14y + 33/4q` stays
+    /// `33x + 14y + 33/4q`). Strictly commutative and associative under stored `==`.
     pub fn add(&self, other: &Self) -> Self {
         let mut terms = self.terms.clone();
-        for (key, (c, d)) in &other.terms {
-            if let Some((a, b)) = terms.get(key) {
-                let sum = add_fraction_pair((a, b), (c, d));
-                terms.insert(key.clone(), sum);
+        for (key, num) in &other.terms {
+            if let Some(existing) = terms.get_mut(key) {
+                *existing = existing.add(num);
             } else {
-                terms.insert(key.clone(), (c.clone(), d.clone()));
+                terms.insert(key.clone(), num.clone());
             }
         }
         Self { terms }
     }
 
-    /// Exact subtraction `self - other` (never auto-reduces or drops units).
+    /// Exact subtraction `self - other` (strictly preserves distinct denominators and signs).
     pub fn sub(&self, other: &Self) -> Self {
         self.add(&other.negate())
     }
 
-    /// Exact multiplication distributing across all unit-pair terms and combining units
-    /// (never auto-reduces or cancels units).
+    /// Exact multiplication distributing across all `(bottom_unit, top_unit, denominator)`
+    /// terms (never auto-reduces, never auto-scales across distinct denominators, and never
+    /// cancels units). Strictly commutative, associative, and distributive over `+` under
+    /// stored `==`.
     pub fn mul(&self, other: &Self) -> ArithResult<Self> {
-        let mut terms: BTreeMap<(Unit, Unit), (SignedCount, SignedCount)> = BTreeMap::new();
-        for ((t1, b1), (a, b)) in &self.terms {
-            for ((t2, b2), (c, d)) in &other.terms {
+        let mut terms: BTreeMap<(Unit, Unit, Denominator), SignedCount> = BTreeMap::new();
+        for ((b1, t1, d1), a) in &self.terms {
+            for ((b2, t2, d2), c) in &other.terms {
                 let top = t1.pair(t2)?;
                 let bottom = b1.pair(b2)?;
-                let prod = (a.mul(c), b.mul(d));
-                let key = (top, bottom);
-                if let Some((ex_n, ex_d)) = terms.get(&key) {
-                    let sum = add_fraction_pair((ex_n, ex_d), (&prod.0, &prod.1));
-                    terms.insert(key, sum);
+                let den = match (d1, d2) {
+                    (Denominator::Plain, Denominator::Plain) => Denominator::Plain,
+                    (Denominator::Plain, Denominator::Recorded(d))
+                    | (Denominator::Recorded(d), Denominator::Plain) => {
+                        Denominator::Recorded(d.clone())
+                    }
+                    (Denominator::Recorded(x), Denominator::Recorded(y)) => {
+                        Denominator::Recorded(x.mul(y))
+                    }
+                };
+                let prod = a.mul(c);
+                let key = (bottom, top, den);
+                if let Some(existing) = terms.get_mut(&key) {
+                    *existing = existing.add(&prod);
                 } else {
+                    if terms.len() >= MAX_RATIO_TERMS {
+                        return Err(ArithError::new(
+                            ArithErrorCategory::InvalidInput,
+                            format!(
+                                "Ratio multiplication exceeded the limit of {MAX_RATIO_TERMS} distinct terms. Use `combine` or `simplify` to collapse denominators first."
+                            ),
+                        ));
+                    }
                     terms.insert(key, prod);
                 }
             }
@@ -445,8 +551,27 @@ impl Ratio {
 
     /// Exact division by a single-term non-zero ratio `(a * d) / (b * c)` across every
     /// term of `self` (never auto-reduces or shifts signs).
+    ///
+    /// Rejects proportionally zero divisors with [`ArithErrorCategory::DivisionByZero`],
+    /// and rejects uncombined multi-denominator or multi-unit divisors clearly.
     pub fn divide(&self, other: &Self) -> ArithResult<Self> {
-        let Some((top2, bot2, c, d)) = other.single_term() else {
+        if other.is_proportionally_zero() {
+            return Err(ArithError::new(
+                ArithErrorCategory::DivisionByZero,
+                format!("Cannot divide ratio ({self}) by zero ratio ({other})."),
+            ));
+        }
+        let Some((top2, bot2, den2, c)) = other.single_term() else {
+            let distinct_units: BTreeSet<(&Unit, &Unit)> =
+                other.terms.keys().map(|(b, t, _)| (b, t)).collect();
+            if distinct_units.len() == 1 {
+                return Err(ArithError::new(
+                    ArithErrorCategory::InvalidInput,
+                    format!(
+                        "Cannot divide by uncombined ratio sum ({other}) without assuming scale-invariance across denominators. Use `combine (...)` or `simplify (...)` first."
+                    ),
+                ));
+            }
             return Err(ArithError::new(
                 ArithErrorCategory::InvalidInput,
                 format!(
@@ -454,42 +579,48 @@ impl Ratio {
                 ),
             ));
         };
-        if c.is_zero() {
-            return Err(ArithError::new(
-                ArithErrorCategory::DivisionByZero,
-                format!("Cannot divide ratio ({self}) by zero ratio ({other})."),
-            ));
-        }
-        let mut terms: BTreeMap<(Unit, Unit), (SignedCount, SignedCount)> = BTreeMap::new();
-        for ((top1, bot1), (a, b)) in &self.terms {
-            let num = a.mul(d);
-            let den = b.mul(c);
+        let d = den2.effective_count();
+        let mut terms: BTreeMap<(Unit, Unit, Denominator), SignedCount> = BTreeMap::new();
+        for ((bot1, top1, den1), a) in &self.terms {
+            let num = a.mul(&d);
+            let den = match den1 {
+                Denominator::Plain => c.clone(),
+                Denominator::Recorded(b) => b.mul(c),
+            };
             let top = top1.pair(bot2)?;
             let bottom = bot1.pair(top2)?;
-            let key = (top, bottom);
-            if let Some((ex_n, ex_d)) = terms.get(&key) {
-                let sum = add_fraction_pair((ex_n, ex_d), (&num, &den));
-                terms.insert(key, sum);
+            let key = (bottom, top, Denominator::Recorded(den));
+            if let Some(existing) = terms.get_mut(&key) {
+                *existing = existing.add(&num);
             } else {
-                terms.insert(key, (num, den));
+                terms.insert(key, num);
             }
         }
         Ok(Self { terms })
     }
 
     /// Explicit, opt-in cancellation of a specific positive single-grain (or bare)
-    /// [`Amount`] from both numerator and denominator of every term (`cancel 10 in (20/40)` →
-    /// `2/4`, `cancel 1tick in (470px·tick/10tick)` → `470px/10`,
+    /// [`Amount`] from both numerator and denominator of every recorded term (`cancel 10 in
+    /// (20/40)` → `2/4`, `cancel 1tick in (470px·tick/10tick)` → `470px/10`,
     /// `cancel 10tick in (470px·tick/10tick)` → `47px/1`,
     /// `cancel 1mm in (20mm/40mm)` → bare `20/40`).
     ///
-    /// Fails cleanly if the numeric factor does not evenly divide both numerator and
-    /// denominator of every term, or if the unit does not appear in both top and bottom
-    /// units of every term with at least the requested exponent. Preserves signs.
+    /// Fails cleanly if any term is a plain quantity (no denominator), if the numeric factor
+    /// does not evenly divide both numerator and denominator of every term, or if the unit
+    /// does not appear in both top and bottom units of every term with at least the requested
+    /// exponent. Preserves signs.
     pub fn cancel(&self, factor: &Amount) -> ArithResult<Self> {
         let (unit, count) = require_positive_single_grain(factor, "Cancelled factor")?;
-        let mut terms: BTreeMap<(Unit, Unit), (SignedCount, SignedCount)> = BTreeMap::new();
-        for ((top_unit, bottom_unit), (numerator, denominator)) in &self.terms {
+        let mut terms: BTreeMap<(Unit, Unit, Denominator), SignedCount> = BTreeMap::new();
+        for ((bottom_unit, top_unit, den), numerator) in &self.terms {
+            let Denominator::Recorded(denominator) = den else {
+                return Err(ArithError::new(
+                    ArithErrorCategory::InvalidInput,
+                    format!(
+                        "Cannot cancel ({factor}) in ({self}): plain quantity term has no denominator to cancel from."
+                    ),
+                ));
+            };
             let (num_q, num_r) = numerator.magnitude().div_rem_nonzero(count);
             let (den_q, den_r) = denominator.magnitude().div_rem_nonzero(count);
             if !num_r.is_zero() || !den_r.is_zero() {
@@ -516,52 +647,120 @@ impl Ratio {
                     ),
                 ));
             };
-            let key = (new_top, new_bottom);
-            let reduced_pair = (
-                SignedCount::from_parts(numerator.is_negative(), num_q),
-                SignedCount::from_parts(denominator.is_negative(), den_q),
-            );
-            if let Some((ex_n, ex_d)) = terms.get(&key) {
-                let sum = add_fraction_pair((ex_n, ex_d), (&reduced_pair.0, &reduced_pair.1));
-                terms.insert(key, sum);
+            let new_num = SignedCount::from_parts(numerator.is_negative(), num_q);
+            let new_den = SignedCount::from_parts(denominator.is_negative(), den_q);
+            let key = (new_bottom, new_top, Denominator::Recorded(new_den));
+            if let Some(existing) = terms.get_mut(&key) {
+                *existing = existing.add(&new_num);
             } else {
-                terms.insert(key, reduced_pair);
+                terms.insert(key, new_num);
             }
         }
         Ok(Self { terms })
     }
 
-    /// Explicit, opt-in simplification of every term to lowest terms with a positive
-    /// denominator, returning `(simplified_ratio, common_dropped_factor)`. Never cancels units.
+    /// Explicit, opt-in alignment of matching `(bottom_unit, top_unit)` terms onto their
+    /// least common denominator (`combine(1/3 + 2/4)` → `10/12`, `combine(1/2 + 1/4)` →
+    /// `3/4`, `combine(11 + 1/5)` → `56/5`).
+    ///
+    /// Single-term unit groups (including `20/40`, `10px/-5tick`, and untouched `33x`) are
+    /// kept completely unchanged—never reducing common numeric factors or cancelling units.
+    /// Strictly associative, commutative, and idempotent.
+    pub fn combine(&self) -> Self {
+        let mut grouped: BTreeMap<(Unit, Unit), Vec<(&Denominator, &SignedCount)>> =
+            BTreeMap::new();
+        for ((b, t, d), n) in &self.terms {
+            grouped
+                .entry((b.clone(), t.clone()))
+                .or_default()
+                .push((d, n));
+        }
+
+        let mut out = BTreeMap::new();
+        for ((b, t), entries) in grouped {
+            if entries.len() == 1 {
+                if let Some(&(den, num)) = entries.first() {
+                    out.insert((b, t, den.clone()), num.clone());
+                }
+                continue;
+            }
+            let all_neg = entries.iter().all(|(d, _)| d.is_negative());
+            let mut lcm_mag = Count::one();
+            for (d, _) in &entries {
+                if let Denominator::Recorded(sc) = d {
+                    lcm_mag = Count::lcm(&lcm_mag, sc.magnitude());
+                }
+            }
+            let mut total_num = SignedCount::zero();
+            for (d, n) in entries {
+                match d {
+                    Denominator::Plain => {
+                        let scaled = n.mul(&SignedCount::from_count(lcm_mag.clone()));
+                        total_num = total_num.add(&scaled);
+                    }
+                    Denominator::Recorded(sc) => {
+                        let mult = lcm_mag.div_rem_nonzero(sc.magnitude()).0;
+                        let term = n.mul(&SignedCount::from_count(mult));
+                        if all_neg || !sc.is_negative() {
+                            total_num = total_num.add(&term);
+                        } else {
+                            total_num = total_num.add(&term.negate());
+                        }
+                    }
+                }
+            }
+            let target_den = SignedCount::from_parts(all_neg, lcm_mag);
+            out.insert((b, t, Denominator::Recorded(target_den)), total_num);
+        }
+        Self { terms: out }
+    }
+
+    /// Explicit, opt-in combination and full numeric reduction of every recorded term to
+    /// lowest terms with a positive denominator (`simplify(1/3 + 2/4)` → `5/6`,
+    /// `simplify(20/40)` → `1/2`, `simplify(1/2 - 2/4)` → `0/1`). Never cancels units.
+    ///
+    /// Returns `(simplified_ratio, common_dropped_factor)`, where `common_dropped_factor` is
+    /// the greatest common divisor of the numeric factors divided out across all terms
+    /// (plain quantity terms contribute `1`).
     pub fn simplify(&self) -> (Self, Count) {
+        let combined = self.combine();
         let mut terms = BTreeMap::new();
         let mut common_factor: Option<Count> = None;
-        for (key, (numerator, denominator)) in &self.terms {
-            let g = Count::gcd(numerator.magnitude(), denominator.magnitude());
-            let (num_mag, den_mag) = if g.is_zero() || g.is_one() {
-                (
-                    numerator.magnitude().clone(),
-                    denominator.magnitude().clone(),
-                )
-            } else {
-                (
-                    numerator.magnitude().div_rem_nonzero(&g).0,
-                    denominator.magnitude().div_rem_nonzero(&g).0,
-                )
-            };
-            let result_neg = numerator.is_negative() != denominator.is_negative();
-            terms.insert(
-                key.clone(),
-                (
-                    SignedCount::from_parts(result_neg, num_mag),
-                    SignedCount::from_count(den_mag),
-                ),
-            );
-            let term_factor = if g.is_zero() { Count::one() } else { g };
-            common_factor = Some(match common_factor {
-                None => term_factor,
-                Some(prev) => Count::gcd(&prev, &term_factor),
-            });
+        for ((b, t, den), numerator) in combined.terms {
+            match den {
+                Denominator::Plain => {
+                    terms.insert((b, t, Denominator::Plain), numerator);
+                    common_factor = Some(Count::one());
+                }
+                Denominator::Recorded(denominator) => {
+                    let g = Count::gcd(numerator.magnitude(), denominator.magnitude());
+                    let (num_mag, den_mag) = if g.is_zero() || g.is_one() {
+                        (
+                            numerator.magnitude().clone(),
+                            denominator.magnitude().clone(),
+                        )
+                    } else {
+                        (
+                            numerator.magnitude().div_rem_nonzero(&g).0,
+                            denominator.magnitude().div_rem_nonzero(&g).0,
+                        )
+                    };
+                    let result_neg = numerator.is_negative() != denominator.is_negative();
+                    terms.insert(
+                        (
+                            b,
+                            t,
+                            Denominator::Recorded(SignedCount::from_count(den_mag)),
+                        ),
+                        SignedCount::from_parts(result_neg, num_mag),
+                    );
+                    let term_factor = if g.is_zero() { Count::one() } else { g };
+                    common_factor = Some(match common_factor {
+                        None => term_factor,
+                        Some(prev) => Count::gcd(&prev, &term_factor),
+                    });
+                }
+            }
         }
         (Self { terms }, common_factor.unwrap_or_else(Count::one))
     }
@@ -570,7 +769,14 @@ impl Ratio {
 impl From<SignedCount> for Ratio {
     fn from(n: SignedCount) -> Self {
         let mut terms = BTreeMap::new();
-        terms.insert((Unit::bare(), Unit::bare()), (n, SignedCount::one()));
+        terms.insert(
+            (
+                Unit::bare(),
+                Unit::bare(),
+                Denominator::Recorded(SignedCount::one()),
+            ),
+            n,
+        );
         Self { terms }
     }
 }
@@ -583,15 +789,15 @@ impl From<i64> for Ratio {
 
 impl fmt::Display for Ratio {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (idx, ((top, bottom), (num, den))) in self.terms.iter().enumerate() {
+        for (idx, ((bottom, top, den), num)) in self.terms.iter().enumerate() {
             if idx == 0 {
-                format_ratio_term(f, top, bottom, num, den)?;
+                format_ratio_term(f, top, bottom, den, num)?;
             } else if num.is_negative() && !den.is_negative() {
                 write!(f, " - ")?;
-                format_ratio_term(f, top, bottom, &num.negate(), den)?;
+                format_ratio_term(f, top, bottom, den, &num.negate())?;
             } else {
                 write!(f, " + ")?;
-                format_ratio_term(f, top, bottom, num, den)?;
+                format_ratio_term(f, top, bottom, den, num)?;
             }
         }
         Ok(())

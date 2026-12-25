@@ -319,6 +319,15 @@ impl Count {
         }
         x
     }
+
+    /// Exact least common multiple of two counts (`0` if either input is `0`).
+    pub fn lcm(a: &Self, b: &Self) -> Self {
+        if a.is_zero() || b.is_zero() {
+            return Self::zero();
+        }
+        let g = Self::gcd(a, b);
+        a.div_rem_nonzero(&g).0.mul(b)
+    }
 }
 
 impl Ord for Count {

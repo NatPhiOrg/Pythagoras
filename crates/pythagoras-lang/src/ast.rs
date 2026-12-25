@@ -200,7 +200,14 @@ pub enum ArithExpr {
         /// Measuring step.
         step: Box<ArithExpr>,
     },
-    /// Opt-in full numeric simplification of a ratio (`simplify r`).
+    /// Opt-in alignment of matching-unit terms onto their least common denominator (`combine r`).
+    Combine {
+        /// 1-based source line.
+        line: usize,
+        /// Ratio expression.
+        inner: Box<ArithExpr>,
+    },
+    /// Opt-in combination and full numeric simplification of a ratio (`simplify r`).
     Simplify {
         /// 1-based source line.
         line: usize,

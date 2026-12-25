@@ -526,19 +526,113 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     .unwrap();
     assert_eq!(compound_den.to_string(), "1/(6px·tick)");
 
-    // Multi-term ratios keep distinct unit pairs separate and distribute multiplication.
+    // Multi-term ratios keep distinct unit pairs and plain quantities separate until `combine`.
     let mixed_ratio = Ratio::new(1i64, 5i64)
         .unwrap()
         .add(&Ratio::from_quantity(Amount::bare(11u64)))
         .add(&Ratio::from_quantity(Amount::grain(1u64, "a2b").unwrap()))
         .add(&Ratio::from_quantity(Amount::grain(33u64, "f").unwrap()));
-    assert_eq!(mixed_ratio.to_string(), "56/5 + 1a2b/1 + 33f/1");
+    assert_eq!(mixed_ratio.to_string(), "11 + 1/5 + 1a2b + 33f");
+    assert_eq!(mixed_ratio.combine().to_string(), "56/5 + 1a2b + 33f");
     assert_eq!(mixed_ratio.direction(), Some(Direction::Up));
     let opposing_ratio = Ratio::new(1i64, 2i64)
         .unwrap()
         .sub(&Ratio::from_quantity(Amount::grain(1u64, "px").unwrap()));
-    assert_eq!(opposing_ratio.to_string(), "1/2 - 1px/1");
+    assert_eq!(opposing_ratio.to_string(), "1/2 - 1px");
     assert_eq!(opposing_ratio.direction(), None);
+
+    // Path A scale-invariance discipline: different denominators never scale silently,
+    // `combine` uses LCM, `simplify` combines and reduces, and zeros carry their exact record.
+    let one_third = Ratio::new(1i64, 3i64).unwrap();
+    let two_fourths = Ratio::new(2i64, 4i64).unwrap();
+    let uncombined = one_third.add(&two_fourths);
+    assert_eq!(uncombined.to_string(), "1/3 + 2/4");
+    assert_eq!(uncombined.combine().to_string(), "10/12");
+    assert_eq!(uncombined.simplify().0.to_string(), "5/6");
+    assert!(uncombined
+        .same_proportion(&Ratio::new(5i64, 6i64).unwrap())
+        .unwrap());
+    assert_eq!(
+        Ratio::new(1i64, 2i64)
+            .unwrap()
+            .add(&Ratio::new(1i64, 4i64).unwrap())
+            .combine()
+            .to_string(),
+        "3/4"
+    );
+    assert_eq!(
+        Ratio::new(2i64, 6i64)
+            .unwrap()
+            .add(&one_third)
+            .combine()
+            .to_string(),
+        "4/6"
+    );
+    assert_eq!(
+        Ratio::new(1i64, -2i64)
+            .unwrap()
+            .add(&Ratio::new(1i64, -4i64).unwrap())
+            .combine()
+            .to_string(),
+        "3/-4"
+    );
+    assert_eq!(
+        Ratio::new(1i64, 2i64)
+            .unwrap()
+            .add(&Ratio::new(1i64, -4i64).unwrap())
+            .combine()
+            .to_string(),
+        "1/4"
+    );
+    assert_eq!(
+        Ratio::from_quantity(Amount::bare(11u64))
+            .add(&Ratio::new(1i64, -5i64).unwrap())
+            .combine()
+            .to_string(),
+        "54/5"
+    );
+
+    // Recorded zero vs zero rational proportion (`1/2 - 2/4` vs `0/2 + 0/4` vs `0/4` vs `0/1`).
+    let balanced_zero = one_half.sub(&two_fourths);
+    assert_eq!(balanced_zero.to_string(), "1/2 - 2/4");
+    assert!(!balanced_zero.has_all_zero_terms());
+    assert!(balanced_zero.is_proportionally_zero());
+    assert_eq!(balanced_zero.direction(), Some(Direction::Same));
+    assert_eq!(balanced_zero.combine().to_string(), "0/4");
+    assert_eq!(balanced_zero.simplify().0.to_string(), "0/1");
+    assert!(balanced_zero
+        .same_proportion(&Ratio::new(0i64, 1i64).unwrap())
+        .unwrap());
+    assert_eq!(
+        one_half.divide(&balanced_zero).unwrap_err().category,
+        ArithErrorCategory::DivisionByZero
+    );
+    assert_eq!(one_half.sub(&one_third).direction(), Some(Direction::Up));
+    assert_eq!(one_third.sub(&one_half).direction(), Some(Direction::Down));
+
+    // Strict stored algebraic laws: + and * are commutative, associative, and distributive.
+    let half_plus_half = one_half.add(&one_half);
+    assert_eq!(
+        half_plus_half.add(&one_third),
+        one_half.add(&one_half.add(&one_third))
+    );
+    let x_unit = Unit::of("x").unwrap();
+    let x2_unit = x_unit.pow(2).unwrap();
+    let pa = one_half
+        .add(&Ratio::rate(1i64, 2i64, x_unit.clone(), Unit::bare()).unwrap())
+        .add(&Ratio::rate(1i64, 3i64, x2_unit.clone(), Unit::bare()).unwrap());
+    let pb = Ratio::new(1i64, 1i64)
+        .unwrap()
+        .add(&Ratio::rate(1i64, 1i64, x_unit, Unit::bare()).unwrap())
+        .add(&Ratio::rate(1i64, 1i64, x2_unit, Unit::bare()).unwrap());
+    assert_eq!(pa.mul(&pb).unwrap(), pb.mul(&pa).unwrap());
+    assert_eq!(
+        one_half.mul(&one_third.add(&two_fourths)).unwrap(),
+        one_half
+            .mul(&one_third)
+            .unwrap()
+            .add(&one_half.mul(&two_fourths).unwrap())
+    );
 
     // Measuring a zero of the wrong grain fails with GrainMismatch.
     assert_eq!(

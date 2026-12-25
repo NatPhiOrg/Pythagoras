@@ -851,6 +851,7 @@ fn arith_prec(expr: &ArithExpr) -> u8 {
         ArithExpr::Mul { .. } | ArithExpr::Div { .. } => 3,
         ArithExpr::Pos { .. }
         | ArithExpr::Neg { .. }
+        | ArithExpr::Combine { .. }
         | ArithExpr::Simplify { .. }
         | ArithExpr::Direction { .. }
         | ArithExpr::PropOf { .. } => 4,
@@ -895,6 +896,7 @@ fn fmt_arith(expr: &ArithExpr) -> String {
         ArithExpr::Measure { total, step, .. } => {
             format!("measure {} by {}", fmt_arith(total), fmt_arith(step))
         }
+        ArithExpr::Combine { inner, .. } => format!("combine {}", fmt_child(inner, 4)),
         ArithExpr::Simplify { inner, .. } => format!("simplify {}", fmt_child(inner, 4)),
         ArithExpr::Direction { inner, .. } => format!("direction {}", fmt_child(inner, 4)),
         ArithExpr::Apply { change, target, .. } => {

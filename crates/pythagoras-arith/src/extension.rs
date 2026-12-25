@@ -15,7 +15,7 @@ use core::fmt;
 
 use crate::error::{ArithError, ArithErrorCategory, ArithResult};
 use crate::grain::validate_grain_name;
-use crate::measure::Ratio;
+use crate::measure::{Denominator, Ratio};
 use crate::number::SignedCount;
 
 /// An exact algebraic extension element `base + coeff * symbol` obeying
@@ -32,9 +32,10 @@ pub struct AlgebraicExt {
 impl AlgebraicExt {
     /// Construct `base + coeff * symbol` obeying `symbol^2 = square_law`.
     ///
-    /// `square_law`, `base`, and `coeff` must all be dimensionless single-term ratios
-    /// (integers convert infallibly via `From<i64>` / `From<SignedCount>`). All three
-    /// are reduced to canonical lowest terms with positive denominators.
+    /// `square_law`, `base`, and `coeff` must all be dimensionless ratios (integers convert
+    /// infallibly via `From<i64>` / `From<SignedCount>`, and multi-denominator dimensionless
+    /// sums like `1/2 + 1/3` are combined and reduced to canonical lowest terms upon entering
+    /// the declared extension).
     pub fn new(
         symbol: impl Into<String>,
         square_law: impl Into<Ratio>,
@@ -44,7 +45,7 @@ impl AlgebraicExt {
         let symbol = symbol.into();
         validate_grain_name(&symbol)?;
         let square_law = square_law.into();
-        if !square_law.is_bare_single() || !base.is_bare_single() || !coeff.is_bare_single() {
+        if !square_law.is_dimensionless() || !base.is_dimensionless() || !coeff.is_dimensionless() {
             return Err(ArithError::new(
                 ArithErrorCategory::InvalidInput,
                 format!(
@@ -54,18 +55,20 @@ impl AlgebraicExt {
         }
         Ok(Self {
             symbol,
-            square_law: square_law.simplify().0,
-            base: base.simplify().0,
-            coeff: coeff.simplify().0,
+            square_law: canonical_bare_ratio(&square_law)?,
+            base: canonical_bare_ratio(&base)?,
+            coeff: canonical_bare_ratio(&coeff)?,
         })
     }
 
     fn with_components(&self, base: Ratio, coeff: Ratio) -> Self {
+        let base_c = canonical_bare_ratio(&base).unwrap_or_else(|_| base.simplify().0);
+        let coeff_c = canonical_bare_ratio(&coeff).unwrap_or_else(|_| coeff.simplify().0);
         Self {
             symbol: self.symbol.clone(),
             square_law: self.square_law.clone(),
-            base: base.simplify().0,
-            coeff: coeff.simplify().0,
+            base: base_c,
+            coeff: coeff_c,
         }
     }
 
@@ -193,21 +196,39 @@ impl AlgebraicExt {
     }
 }
 
+fn canonical_bare_ratio(r: &Ratio) -> ArithResult<Ratio> {
+    let reduced = r.simplify().0;
+    if let Some((_, _, den, n)) = reduced.single_term() {
+        match den {
+            Denominator::Plain => Ratio::new(n.clone(), 1i64),
+            Denominator::Recorded(_) => Ok(reduced),
+        }
+    } else {
+        Ok(reduced)
+    }
+}
+
 fn is_unit_ratio(r: &Ratio) -> bool {
-    matches!(r.single_term(), Some((_, _, n, d)) if *d == SignedCount::one() && *n == SignedCount::one())
+    matches!(
+        r.single_term(),
+        Some((_, _, Denominator::Recorded(d), n))
+            if *d == SignedCount::one() && *n == SignedCount::one()
+    )
 }
 
 fn fmt_ext_ratio(r: &Ratio) -> String {
-    if let Some((_, _, n, d)) = r.single_term() {
-        if *d == SignedCount::one() {
-            return n.to_string();
+    if let Some((_, _, den, n)) = r.single_term() {
+        match den {
+            Denominator::Plain => return n.to_string(),
+            Denominator::Recorded(d) if *d == SignedCount::one() => return n.to_string(),
+            Denominator::Recorded(_) => {}
         }
     }
     r.to_string()
 }
 
 fn ratio_is_negative(r: &Ratio) -> bool {
-    matches!(r.single_term(), Some((_, _, n, _)) if n.is_negative())
+    matches!(r.single_term(), Some((_, _, _, n)) if n.is_negative())
 }
 
 impl fmt::Display for AlgebraicExt {

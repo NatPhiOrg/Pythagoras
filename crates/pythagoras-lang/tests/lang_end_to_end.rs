@@ -435,8 +435,8 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
         let z2 = -2 + i
         let z3 = (1 / 2) + i
         check (base of z1) + (base of z2) == 1 / 1
-        check (base of z1) + (base of z3) == 7 / 2
-        check (base of z1) + 1 == 4 / 1
+        check combine ((base of z1) + (base of z3)) == 7 / 2
+        check combine ((base of z1) + 1) == 4 / 1
         check 1 / (1 / 2) == 2 / 1
         check steps of (measure 47px by 10px) == +4
         check steps of (measure -3px by 10px) == -1
@@ -649,7 +649,7 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
         let dist_units = cancel 1tick in raw
         let dist_num = cancel 10 in raw
         let dist_both = cancel 10tick in raw
-        let total_dist = dist_both + 5px
+        let total_dist = combine (dist_both + 5px)
 
         let partial = cancel 10 in (20 / 40)
         let mm_ratio = 20mm / 40mm
@@ -1645,7 +1645,9 @@ fn bridge_rza_zero_law_derivations_and_impossible_child() {
 fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
     let src = r#"
         let mixed = 1/5 + 11 + 1a2b + 33f
-        let kept_den = 31983 + 12183x + 42/3y
+        let mixed_combined = combine mixed
+        let kept_den = 33x + 14y + 33/4q
+        let kept_den2 = 31983 + 12183x + 42/3y
         let kept_den_simple = simplify (42/3y)
         let compound_den = 1 / (2px * 3tick)
         let poly = (1/2) * ((4 + 1dx) * (4 + 1dx))
@@ -1655,8 +1657,14 @@ fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
         let scaled_terms = (20 / 40) * 1px + (10 / 20) * 1tick
         let partial = cancel 10 in scaled_terms
         let neg_den_sum = (1/2) * 1px + (3 / -4) * 1tick
+        let stoplights = 1/3 + 2/4
+        let stoplights_combined = combine stoplights
+        let stoplights_simple = simplify stoplights
+        let balanced_zero = 1/2 - 2/4
         show mixed
+        show mixed_combined
         show kept_den
+        show kept_den2
         show kept_den_simple
         show compound_den
         show poly
@@ -1665,38 +1673,118 @@ fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
         show uncollapsed
         show partial
         show neg_den_sum
+        show stoplights
+        show stoplights_combined
+        show stoplights_simple
+        show direction balanced_zero
+        show direction (1/2 - 1/3)
         show direction (1/2 - 1px)
         check same_proportion(poly, poly_clean)
+        check same_proportion(stoplights, 10/12)
+        check same_proportion(stoplights, 5/6)
+        check stoplights != 10/12
+        check stoplights != 5/6
+        check (1/2 + 1/2) + 1/3 == 1/2 + (1/2 + 1/3)
+        check combine balanced_zero == 0/4
+        check simplify balanced_zero == 0/1
         check (1/4) * 1px + (1/3) * 1tick < (1/2) * 1px + (2/3) * 1tick
     "#;
     let report = run_source(src).unwrap();
-    assert_eq!(report.checks_passed, 2);
+    assert_eq!(report.checks_passed, 9);
     assert_eq!(
         report.outputs,
         vec![
-            "56/5 + 1a2b/1 + 33f/1",
-            "31983/1 + 42/3y + 12183x/1",
+            "11 + 1/5 + 1a2b + 33f",
+            "56/5 + 1a2b + 33f",
+            "33x + 14y + 33/4q",
+            "31983 + 12183x + 42/3y",
             "14/1y",
             "1/(6px·tick)",
             "16/2 + 8dx/2 + 1dx^2/2",
             "8/1 + 4dx/1 + 1dx^2/2",
             "1a/2 + 1b/2",
-            "5px/1 + 940px·tick/10tick",
+            "5px + 940px·tick/10tick",
             "2px/4 + 1tick/2",
             "1px/2 + 3tick/-4",
+            "1/3 + 2/4",
+            "10/12",
+            "5/6",
+            "same",
+            "up",
             "incomparable",
         ]
     );
 
-    // Dividing by a multi-unit sum is still rejected cleanly.
+    // Review counterexamples: commutativity of *, grain renaming, cancel symmetry,
+    // polynomial calculus + dual agreement, and bounded power growth.
+    let review_regressions = r#"
+        let a = 1/2 + 1x/2 + 1x^2/3
+        let b = (1 + 1x + 1x^2)/1
+        check a * b == b * a
+
+        let ca = 1 + 1x + 1x^2 + 1x^3/2
+        let cb = 4/4 + 4x/3 + 4x^2/3 + 4x^3/2
+        check ca * cb == cb * ca
+
+        define f(x) = (1/2) * x * x + (1/3) * x + 1/7
+        let p = f(4 + 1dx)
+        show p
+        show combine p
+        show simplify p
+
+        define eps as eps^2 = 0/7
+        let dual = f(4 + eps)
+        show dual
+        check (1/2 + 1/3) + eps == 5/6 + eps
+
+        let poly_p = 1/2 + 1x/3 + 1x^2/5
+        let pow11_raw = repeat 11 times from 1/1 with v -> v * poly_p
+        let pow11_sim = repeat 11 times from 1/1 with v -> simplify (v * poly_p)
+        check same_proportion(pow11_raw, pow11_sim)
+    "#;
+    let rev_report = run_source(review_regressions).unwrap();
+    assert_eq!(rev_report.checks_passed, 4);
+    assert_eq!(
+        rev_report.outputs,
+        vec![
+            "16/2 + 4/3 + 1/7 + 8dx/2 + 1dx/3 + 1dx^2/2",
+            "398/42 + 26dx/6 + 1dx^2/2",
+            "199/21 + 13dx/3 + 1dx^2/2",
+            "199/21 + 13/3*eps",
+        ]
+    );
+
+    // Dividing by an uncombined same-unit sum gives a clear scale-invariance hint;
+    // dividing by a proportionally zero sum fails as division by zero;
+    // dividing by a multi-unit sum is rejected cleanly.
+    let uncombined_div = run_source("show 1 / (1/2 + 1/3)\n").unwrap_err();
+    assert!(uncombined_div.to_string().contains("combine"));
+    let zero_div = run_source("show 1 / (1/2 - 2/4)\n").unwrap_err();
+    assert!(zero_div.to_string().contains("zero"));
     assert!(run_source("show 1 / (1a + 1b)\n").is_err());
+
+    // Failing `check ==` on proportionally equal ratios gives a helpful hint.
+    let prop_hint = run_source("check 1/2 + 1/3 == 5/6\n").unwrap_err();
+    assert!(prop_hint.to_string().contains("same_proportion"));
+    assert!(prop_hint.to_string().contains("combine"));
+
+    // `combine` is reserved as a keyword.
+    assert!(run_source("let combine = 1\n")
+        .unwrap_err()
+        .to_string()
+        .contains("reserved keyword"));
+
     // Opposing multi-term ratio ordering fails cleanly.
     assert!(
         run_source("check (1/2) * 1px + (2/3) * 1tick < (1/4) * 1px + (3/4) * 1tick\n").is_err()
     );
-    // Expand + compact round-trip cleanly.
+
+    // Expand + compact round-trip cleanly (including `combine` annotations).
     let expanded = expand_source(src).unwrap();
-    assert_eq!(run_source(&expanded).unwrap().checks_passed, 2);
+    assert!(expanded.contains("combined to common denominator"));
+    assert_eq!(run_source(&expanded).unwrap().checks_passed, 9);
+    let compacted = compact_source(&expanded).unwrap();
+    assert_eq!(run_source(&compacted).unwrap().checks_passed, 9);
 }
 
 #[test]
@@ -1744,10 +1832,10 @@ fn rational_square_laws_work_end_to_end_and_reject_invalid_cases() {
     let div_zero = run_source("define bad as bad^2 = 1/0\n").unwrap_err();
     assert!(div_zero.to_string().contains("zero"));
 
-    // Glued literal error mentions the clean rational law.
-    let glued = run_source("define h as h^2 = 6/8\nshow 2h\n").unwrap_err();
+    // Glued literal error mentions the clean rational law and preserves grouping with parens.
+    let glued = run_source("define h as h^2 = 6/8\nshow 1/2h\n").unwrap_err();
     assert!(glued.to_string().contains("h^2 = 3/4"));
-    assert!(glued.to_string().contains("2 * h"));
+    assert!(glued.to_string().contains("(2 * h)"));
 
     // REPL supports rational square laws seamlessly.
     let mut repl = Session::new().unwrap();

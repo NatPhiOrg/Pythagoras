@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use pythagoras_arith::{
     measure, repeat, AlgebraicExt, Amount, Count, Difference, Direction, GrainTable, Measurement,
-    Ratio, SignedCount, Unit,
+    Ratio, SignedCount, Unit, MAX_RATIO_TERMS,
 };
 use pythagoras_core::{
     verify_proof, verify_proof_with_external, Claim, Expression, Fact, Notation, ProofScript,
@@ -813,6 +813,7 @@ impl Env {
             }
             ArithExpr::Pos { inner, .. }
             | ArithExpr::Neg { inner, .. }
+            | ArithExpr::Combine { inner, .. }
             | ArithExpr::Simplify { inner, .. }
             | ArithExpr::Direction { inner, .. }
             | ArithExpr::PropOf { inner, .. } => self.validate_fn_expr(fn_name, inner, scope),
@@ -950,6 +951,17 @@ impl Env {
                 let eq = values_equal(line, "==", &l, &r)?;
                 if eq {
                     Ok((true, format!("{l} == {r}")))
+                } else if let (Value::Ratio(r1), Value::Ratio(r2)) = (&l, &r) {
+                    if r1.same_proportion(r2).unwrap_or(false) {
+                        Ok((
+                            false,
+                            format!(
+                                "({l}) does not equal ({r}) as stored records (they share the same proportion — use `same_proportion(...)`, `combine`, or `simplify` for scale-invariant comparison)"
+                            ),
+                        ))
+                    } else {
+                        Ok((false, format!("({l}) does not equal ({r})")))
+                    }
                 } else {
                     Ok((false, format!("({l}) does not equal ({r})")))
                 }
@@ -984,11 +996,13 @@ impl Env {
                     .same_proportion(r2)
                     .map_err(|e| LangError::at(line, e.message))?;
                 if holds {
-                    if let (Some((_, _, n1, d1)), Some((_, _, n2, d2))) =
+                    if let (Some((_, _, d1, n1)), Some((_, _, d2, n2))) =
                         (r1.single_term(), r2.single_term())
                     {
-                        let prod = n1.mul(d2);
-                        Ok((true, format!("{n1} * {d2} == {n2} * {d1} (both {prod})")))
+                        let dc1 = d1.effective_count();
+                        let dc2 = d2.effective_count();
+                        let prod = n1.mul(&dc2);
+                        Ok((true, format!("{n1} * {dc2} == {n2} * {dc1} (both {prod})")))
                     } else {
                         Ok((true, format!("({r1}) and ({r2}) match on every unit term")))
                     }
@@ -1041,11 +1055,29 @@ impl Env {
                     self.eval_repeat(*line, times, start, var, body, Some(&mut trace))?;
                 Ok((final_val, StmtNote::Lines(trace)))
             }
+            ArithExpr::Combine { line, inner } => {
+                self.tick_step(*line)?;
+                match self.eval_arith(inner)? {
+                    Value::Ratio(r) => {
+                        let combined = r.combine();
+                        let note = if combined == r {
+                            format!("= {combined} (already combined)")
+                        } else {
+                            format!("= {combined} (combined to common denominator)")
+                        };
+                        Ok((Value::Ratio(combined), StmtNote::Inline(note)))
+                    }
+                    other => Err(LangError::at(
+                        *line,
+                        format!("`combine` expects a ratio, but got ({other})."),
+                    )),
+                }
+            }
             ArithExpr::Simplify { line, inner } => {
                 self.tick_step(*line)?;
                 match self.eval_arith(inner)? {
                     Value::Ratio(r) => {
-                        let sign_flipped = r.terms().values().any(|(_, d)| d.is_negative());
+                        let sign_flipped = r.terms().keys().any(|(_, _, d)| d.is_negative());
                         let is_single = r.single_term().is_some();
                         let (reduced, dropped) = r.simplify();
                         let note = if is_single {
@@ -1063,7 +1095,7 @@ impl Env {
                         } else if reduced == r {
                             format!("= {reduced} (already reduced)")
                         } else {
-                            format!("= {reduced} (simplified each term)")
+                            format!("= {reduced} (combined and simplified)")
                         };
                         Ok((Value::Ratio(reduced), StmtNote::Inline(note)))
                     }
@@ -1246,6 +1278,7 @@ impl Env {
             | ArithExpr::Mul { line, .. }
             | ArithExpr::Div { line, .. }
             | ArithExpr::Measure { line, .. }
+            | ArithExpr::Combine { line, .. }
             | ArithExpr::Simplify { line, .. }
             | ArithExpr::Direction { line, .. }
             | ArithExpr::Apply { line, .. }
@@ -1271,6 +1304,7 @@ impl Env {
             ArithExpr::Var { line, name } => self.eval_var(*line, name),
             ArithExpr::Pos { inner, .. }
             | ArithExpr::Neg { inner, .. }
+            | ArithExpr::Combine { inner, .. }
             | ArithExpr::Simplify { inner, .. }
             | ArithExpr::Direction { inner, .. }
             | ArithExpr::PropOf { inner, .. } => {
@@ -1345,7 +1379,7 @@ impl Env {
                 return Err(LangError::at(
                     line,
                     format!(
-                        "\"{name}\" is an algebraic extension ({name}^2 = {law}), not a physical grain. Write `{digits} * {name}` instead of `{digits}{}`.",
+                        "\"{name}\" is an algebraic extension ({name}^2 = {law}), not a physical grain. Write `({digits} * {name})` instead of `{digits}{}`.",
                         format_unit_factors(factors),
                     ),
                 ));
@@ -2019,6 +2053,7 @@ fn apply_unary(expr: &ArithExpr, val: Value) -> LangResult<Value> {
     match expr {
         ArithExpr::Pos { line, .. } => apply_pos(*line, val),
         ArithExpr::Neg { line, .. } => apply_neg(*line, val),
+        ArithExpr::Combine { line, .. } => apply_combine(*line, val),
         ArithExpr::Simplify { line, .. } => apply_simplify(*line, val),
         ArithExpr::Direction { line, .. } => apply_direction(*line, val),
         ArithExpr::PropOf { line, prop, .. } => eval_prop_of(*line, prop, val),
@@ -2061,6 +2096,16 @@ fn apply_neg(line: usize, val: Value) -> LangResult<Value> {
     }
 }
 
+fn apply_combine(line: usize, val: Value) -> LangResult<Value> {
+    match val {
+        Value::Ratio(r) => Ok(Value::Ratio(r.combine())),
+        other => Err(LangError::at(
+            line,
+            format!("`combine` expects a ratio, but got ({other})."),
+        )),
+    }
+}
+
 fn apply_simplify(line: usize, val: Value) -> LangResult<Value> {
     match val {
         Value::Ratio(r) => Ok(Value::Ratio(r.simplify().0)),
@@ -2069,6 +2114,18 @@ fn apply_simplify(line: usize, val: Value) -> LangResult<Value> {
             format!("`simplify` expects a ratio, but got ({other})."),
         )),
     }
+}
+
+fn check_ratio_terms(line: usize, r: Ratio) -> LangResult<Value> {
+    if r.terms().len() > MAX_RATIO_TERMS {
+        return Err(LangError::at(
+            line,
+            format!(
+                "Ratio exceeded the limit of {MAX_RATIO_TERMS} distinct terms. Use `combine` or `simplify` to collapse denominators first."
+            ),
+        ));
+    }
+    Ok(Value::Ratio(r))
 }
 
 fn apply_direction(line: usize, val: Value) -> LangResult<Value> {
@@ -2086,12 +2143,12 @@ fn apply_add(line: usize, left: Value, right: Value) -> LangResult<Value> {
     match (left, right) {
         (Value::Amount(a), Value::Amount(b)) => Ok(Value::Amount(a.add(&b))),
         (Value::Difference(a), Value::Difference(b)) => Ok(Value::Difference(a.add(&b))),
-        (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(a.add(&b))),
+        (Value::Ratio(a), Value::Ratio(b)) => check_ratio_terms(line, a.add(&b)),
         (Value::Ratio(r), Value::Amount(a)) | (Value::Amount(a), Value::Ratio(r)) => {
-            Ok(Value::Ratio(r.add(&Ratio::from_quantity(a))))
+            check_ratio_terms(line, r.add(&Ratio::from_quantity(a)))
         }
         (Value::Ratio(r), Value::Difference(d)) | (Value::Difference(d), Value::Ratio(r)) => {
-            Ok(Value::Ratio(r.add(&Ratio::from_quantity(d))))
+            check_ratio_terms(line, r.add(&Ratio::from_quantity(d)))
         }
         (Value::Extension(a), Value::Extension(b)) => Ok(Value::Extension(
             a.add(&b).map_err(|e| LangError::at(line, e.message))?,
@@ -2135,14 +2192,18 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
     match (left, right) {
         (Value::Amount(a), Value::Amount(b)) => Ok(Value::Difference(a.difference(&b))),
         (Value::Difference(a), Value::Difference(b)) => Ok(Value::Difference(a.sub(&b))),
-        (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(a.sub(&b))),
-        (Value::Ratio(a), Value::Amount(b)) => Ok(Value::Ratio(a.sub(&Ratio::from_quantity(b)))),
-        (Value::Amount(a), Value::Ratio(b)) => Ok(Value::Ratio(Ratio::from_quantity(a).sub(&b))),
+        (Value::Ratio(a), Value::Ratio(b)) => check_ratio_terms(line, a.sub(&b)),
+        (Value::Ratio(a), Value::Amount(b)) => {
+            check_ratio_terms(line, a.sub(&Ratio::from_quantity(b)))
+        }
+        (Value::Amount(a), Value::Ratio(b)) => {
+            check_ratio_terms(line, Ratio::from_quantity(a).sub(&b))
+        }
         (Value::Ratio(a), Value::Difference(d)) => {
-            Ok(Value::Ratio(a.sub(&Ratio::from_quantity(d))))
+            check_ratio_terms(line, a.sub(&Ratio::from_quantity(d)))
         }
         (Value::Difference(d), Value::Ratio(b)) => {
-            Ok(Value::Ratio(Ratio::from_quantity(d).sub(&b)))
+            check_ratio_terms(line, Ratio::from_quantity(d).sub(&b))
         }
         (Value::Extension(a), Value::Extension(b)) => Ok(Value::Extension(
             a.sub(&b).map_err(|e| LangError::at(line, e.message))?,
@@ -2360,7 +2421,7 @@ fn scalar_value_to_bare_ratio(val: &Value) -> Option<Ratio> {
             let s = as_bare_signed(d)?;
             Ratio::new(s, 1i64).ok()
         }
-        Value::Ratio(r) if r.is_bare_single() => Some(r.clone()),
+        Value::Ratio(r) if r.is_dimensionless() => Some(r.clone()),
         _ => None,
     }
 }
@@ -3378,6 +3439,7 @@ fn collect_expr_grains(root: &ArithExpr, out: &mut BTreeSet<String>) {
             }
             ArithExpr::Pos { inner, .. }
             | ArithExpr::Neg { inner, .. }
+            | ArithExpr::Combine { inner, .. }
             | ArithExpr::Simplify { inner, .. }
             | ArithExpr::Direction { inner, .. }
             | ArithExpr::PropOf { inner, .. } => stack.push(inner),
