@@ -13,18 +13,17 @@ It does not fit into standard foundational frameworks. It is not Peano Arithmeti
 - **Precision and exactness:** Every whole number, directed difference, measurement, and ratio is kept exact to arbitrary size—zero rounding error, zero floating-point drift, and zero silent truncation.
 - **Integer-based geometry:** The traditional view is that geometry requires irrational numbers, continuous space, and trigonometry. Pythagoras shows otherwise: working directly with squared areas (quadrance, `px^2`) and area ratios (spread, `px^2/px^2`) solves triangles and discrete grids using only exact integers and ratios.
 - **Precise meaning for `√2` and `i`:** One algebraic rule (`t^2 = k`) on exact pairs of integer ratios `a + b * t` gives both without infinite decimals or a continuum:
-  - **`t^2 = 2` (exact `√2`):** Captures every algebraic relation involving `√2`—such as `(3 + 2*t) * (3 - 2*t) = 1`—purely in exact integer ratios.
-  - **`i^2 = -1` (exact complex arithmetic):** On a 2D grid, turning a point 90° maps `(1, 0) → (0, 1) → (-1, 0)`, so two quarter-turns flip the sign (`i^2 = -1`). Multiplying by `a + b*i` applies the exact discrete turn-and-scale matrix `[[a, -b], [b, a]]` with zero trigonometry and zero rounding error.
-- **Algebraic calculus without limits:** Evaluating a polynomial with `1dx` kept as an ordinary grain preserves *all* polynomial information with zero truncation—`(4 + 1dx) * (4 + 1dx) = 16 + 8dx + 1dx^2` and `(4 + 1dx)^3 = 64 + 48dx + 12dx^2 + 1dx^3` hold the exact value, every scaled higher derivative (slope `f'(x)`, second-order term `f''(x)/2!`, third-order term `f'''(x)/3!`, and so on), and the exact finite step for any step size in one expression.
-  - When you explicitly want only the linear slope—or need finite division of rational formulas—declaring `dx^2 = 0` evaluates any polynomial or rational formula `f(x)` at `x + dx` to produce `f(x) + f'(x) * dx` in a single finite calculation with zero limits, zero `h → 0`, and total precision (sum, product, quotient, and chain rules follow automatically).
-- **Units and ratios that never silently collapse:** Every quantity keeps its grain (even at zero: `4a - 4a = 0a`, `0px + 0tick = 0px + 0tick`), and ratios keep both their numeric denominators and their units (`20mm / 40mm` stays `20/40 mm/mm`; `(47px / 10tick) * 20tick` stays `940/10 px·tick/tick`) until you explicitly choose to reduce or cancel them (`cancel 10tick in raw`, `simplify r`).
+  - **`t^2 = 2`:** exact `√2` ([see spec](docs/SPEC.md#36-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext))
+  - **`i^2 = -1`:** exact complex arithmetic ([see spec](docs/SPEC.md#36-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext))
+- **Algebraic calculus without limits:** Evaluating a polynomial with `1dx` kept as an ordinary grain preserves all polynomial information with zero truncation ([see spec](docs/SPEC.md#36-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext)).
+- **Units and ratios that never silently collapse:** Every quantity keeps its grain even at zero, and ratios keep both their numeric denominators and their units until you explicitly choose to reduce or cancel them ([see spec](docs/SPEC.md#35-why-units-and-factors-never-cancel-silently-cancel--simplify)).
 - **Machine-checked zero-law proofs:** Declare any algebraic space—non-commutative, non-associative, or ordinary arithmetic—and check proofs step by step in both terse machine form and expanded plain English (`ptg expand`).
 
 ---
 
 ## The Logical & Algebraic Floor (Zero Algebraic Laws Assumed)
 
-Pythagoras operates inside a clearly declared mathematical setting: values are stable and immutable (they do not mutate during an operation), and symbolic proofs use a simple logic with zero assumed algebraic laws.
+Pythagoras operates in a setting where values are stable and immutable (every operation produces a new value rather than mutating existing ones), and symbolic proofs use a simple logic with zero assumed algebraic laws.
 
 At the algebraic floor, we assume **neither associativity nor commutativity**. General algebraic expressions (`A ★ B`) preserve their exact grouping and order unless an algebraic space explicitly declares otherwise.
 
@@ -60,9 +59,7 @@ Finite discrete quantity is fundamental, and every measured quantity carries an 
 Combination (`+`) is associative and commutative:
 - **Same grain combines directly:** `3a + 4a = 7a`, `0px + 5px = 5px`.
 - **Different grains stay distinct:** `1a + 1b = 1a + 1b`, `0px + 5tick = 0px + 5tick`. They never silently collapse into `2` or drop a unit unless you declare an explicit conversion or combining rule.
-- **Exact cancellation with recorded zeros:** Because recorded zero grains stay intact (`1px != 1px + 0tick`), adding `C` to both sides merges `C`'s units into both sides: `A + C = B + C` cancels `C`'s count while preserving its recorded zero (`A + 0*C = B + 0*C`). Ordinary unrestricted cancellation (`A = B`) holds whenever `A` and `B` share the same recorded units (or when zero-valued grains are dropped to compare counts alone).
-- **Why independent grains cannot collapse into one bare number:** No encoding into a single bare counter (whole, signed, or rational) can preserve both distinctness and ordinary addition across two independent grains `a` and `b`. If `1a` maps to `m` and `1b` maps to `n`, then preserving addition forces `na` and `mb` to both map to `mn` (for example, if `1 apple → 3` and `1 orange → 5`, then `5 apples` and `3 oranges` both collide at `15`). Keeping grains first-class preserves both identity and combination directly.
-- Because `+` lives in this declared space rather than the zero-law floor, other spaces can freely define non-commutative, non-associative, or idempotent operations (`x ⊕ x = x`) without ever colliding with count cancellation.
+- **Why independent grains cannot collapse into one bare number:** No encoding into a single bare counter (whole, signed, or rational) can preserve both distinctness and ordinary addition across two independent grains ([see spec](docs/SPEC.md#33-amount-difference--direction)).
 
 ### 3. Difference (`-`)
 We use standard subtraction notation (`A - B`), defined strictly as **directed difference**: *"How far away is `A` from `B`, and in what direction?"*
@@ -76,7 +73,6 @@ Each core arithmetic operation is an exact, finite algorithm:
 - **Bounded Repetition (`repeat`):** Runs a finite step rule an exact whole number of times (`repeat 5 times from 0mm with x -> x + 10mm`).
 - **Exact Measurement (`measure` — Euclidean Division):** Measuring a single-grain total `X` by a positive same-grain step `D` asks how many whole copies of `D` stay underneath `X`, plus the non-negative leftover `R` (`0 ≤ R < D`).
   - *Example:* `47mm` measured by `10mm` gives `4` steps with `7mm` leftover; `-47mm` by `10mm` gives `-5` steps underneath with `3mm` leftover.
-  - *Resolution invariance:* Refining every grain into `k` finer grains scales the remainder cleanly while keeping the step count identical (`47cm` by `10cm` → `4` steps, `7cm`; `470mm` by `100mm` → `4` steps, `70mm`).
 - **Exact Ratios & Explicit Cancellation (`/`, `cancel`, `simplify`):** Ratios `(a / b)` with `b ≠ 0` preserve their unreduced numeric denominators, denominator signs, and top/bottom units (`20/40 mm/mm`, `47/10 px/tick`, `10/-5 px/tick`). Neither numeric factors nor matching units are ever silently cancelled:
   - Use **`cancel <amount> in <ratio>`** to explicitly cancel a chosen unit (`cancel 1tick in raw`), a partial numeric factor (`cancel 10 in (20 / 40)` → `2/4`), both (`cancel 10tick in raw`), or matching units into a bare ratio (`cancel 1mm in (20mm / 40mm)` → `20/40`).
   - Use **`simplify r`** for full numeric reduction to lowest terms (with positive denominator, leaving units untouched).
