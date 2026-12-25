@@ -14,5 +14,7 @@ pub mod space;
 
 pub use error::{CoreError, CoreResult, ErrorCategory};
 pub use expr::{Expression, TreeStructure};
-pub use proof::{verify_proof, Fact, ProofScript, Step, VerifiedProof, VerifiedStep};
+pub use proof::{
+    verify_proof, verify_proof_with_external, Fact, ProofScript, Step, VerifiedProof, VerifiedStep,
+};
 pub use space::{Claim, Notation, Operation, Rule, Space};

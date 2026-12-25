@@ -11,7 +11,7 @@ use pythagoras_core::{Expression, Fact, Notation, Space, VerifiedProof, Verified
 
 use crate::ast::{
     format_unit_factors, ArithExpr, CondExpr, GrainDecl, NumberedStep, Program, ProofClaim,
-    ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceItem, StepRef, Stmt,
+    ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceExpr, SpaceItem, StepRef, Stmt,
 };
 use crate::error::LangResult;
 use crate::eval::{eval_program, eval_program_with_notes, CheckedProof, StmtNote};
@@ -601,17 +601,13 @@ fn fmt_expr_side(space: &Space, expr: &Expression) -> String {
 fn fmt_fact_as_claim(space: &Space, fact: &Fact) -> String {
     match fact {
         Fact::Equal { left, right, .. } => {
-            format!(
-                "{} = {}",
-                fmt_expr_side(space, left),
-                fmt_expr_side(space, right)
-            )
+            format!("{} = {}", space.format_expr(left), space.format_expr(right))
         }
         Fact::Distinct { left, right, .. } => {
             format!(
                 "{} != {}",
-                fmt_expr_side(space, left),
-                fmt_expr_side(space, right)
+                space.format_expr(left),
+                space.format_expr(right)
             )
         }
         Fact::SameStructure { left, right, .. } => {
@@ -822,10 +818,19 @@ fn fmt_space_claim(claim: &SpaceClaim) -> String {
     }
 }
 
+fn fmt_space_expr_top(expr: &SpaceExpr) -> String {
+    match expr {
+        SpaceExpr::Infix { op, left, right } => format!("{left} {op} {right}"),
+        other => other.to_string(),
+    }
+}
+
 fn fmt_proof_claim_ast(claim: &ProofClaim) -> String {
     match claim {
-        ProofClaim::Equal(l, r) => format!("{l} = {r}"),
-        ProofClaim::Distinct(l, r) => format!("{l} != {r}"),
+        ProofClaim::Equal(l, r) => format!("{} = {}", fmt_space_expr_top(l), fmt_space_expr_top(r)),
+        ProofClaim::Distinct(l, r) => {
+            format!("{} != {}", fmt_space_expr_top(l), fmt_space_expr_top(r))
+        }
         ProofClaim::SameStructure(l, r) => format!("{l} has same structure as {r}"),
         ProofClaim::DifferentStructure(l, r) => format!("{l} has different structure from {r}"),
         ProofClaim::Contradiction => "contradiction".to_string(),

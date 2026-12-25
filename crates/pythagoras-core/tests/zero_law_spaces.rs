@@ -1109,6 +1109,8 @@ fn external_premises_are_type_checked_tracked_and_isolated_from_assumptions() {
 
     // 1. Valid external premise inside ProveDistinct has uses_assumption = false,
     //    so conflicting against an assumption-derived equality discharges cleanly with no warning.
+    //    Pure `verify_proof` rejects it; `verify_proof_with_external` accepts it and prints
+    //    `[external premise #1]` deterministically.
     let mut script = ProofScript::new("Refute x = 6mm");
     script.push(Step::ProveDistinct {
         left: Expression::symbol("x"),
@@ -1128,7 +1130,6 @@ fn external_premises_are_type_checked_tracked_and_isolated_from_assumptions() {
                     Expression::binary("+", Expression::symbol("6mm"), Expression::symbol("3mm")),
                     Expression::symbol("1cm"),
                 ),
-                label: "by arithmetic (GRA)".into(),
             },
             Step::Contradiction {
                 equal_step: 5,
@@ -1136,24 +1137,40 @@ fn external_premises_are_type_checked_tracked_and_isolated_from_assumptions() {
             },
         ],
     });
-    let verified = verify_proof(&s, &script).unwrap();
+    assert!(verify_proof(&s, &script)
+        .unwrap_err()
+        .to_string()
+        .contains("does not accept external premises"));
+
+    let verified = pythagoras_core::verify_proof_with_external(&s, &script).unwrap();
     assert!(!verified.has_contradiction());
     assert_eq!(verified.external_premises().len(), 1);
     assert_eq!(verified.external_premises()[0].0, 1);
+    assert!(verified.render().contains("[external premise #1]"));
+
+    // Top-level Step::External is also rejected by pure `verify_proof`.
+    let mut top_ext = ProofScript::new("Top-level external");
+    top_ext.push(Step::External {
+        id: 1,
+        claim: Claim::equal(Expression::symbol("1cm"), Expression::symbol("1cm")),
+    });
+    assert!(verify_proof(&s, &top_ext)
+        .unwrap_err()
+        .to_string()
+        .contains("does not accept external premises"));
+    assert!(pythagoras_core::verify_proof_with_external(&s, &top_ext).is_ok());
 
     // 2. Duplicate external premise IDs are rejected.
     let mut dup = ProofScript::new("Duplicate ID");
     dup.push(Step::External {
         id: 7,
         claim: Claim::equal(Expression::symbol("1cm"), Expression::symbol("1cm")),
-        label: "by arithmetic".into(),
     });
     dup.push(Step::External {
         id: 7,
         claim: Claim::equal(Expression::symbol("3mm"), Expression::symbol("3mm")),
-        label: "by arithmetic".into(),
     });
-    assert!(verify_proof(&s, &dup)
+    assert!(pythagoras_core::verify_proof_with_external(&s, &dup)
         .unwrap_err()
         .to_string()
         .contains("used more than once"));
@@ -1164,18 +1181,16 @@ fn external_premises_are_type_checked_tracked_and_isolated_from_assumptions() {
     free_var.push(Step::External {
         id: 1,
         claim: Claim::equal(Expression::var("A"), Expression::var("A")),
-        label: "by arithmetic".into(),
     });
-    assert!(verify_proof(&s, &free_var).is_err());
+    assert!(pythagoras_core::verify_proof_with_external(&s, &free_var).is_err());
 
     // 4. Kind mismatch inside Step::External is rejected.
     let mut bad_kind = ProofScript::new("Bad kind");
     bad_kind.push(Step::External {
         id: 1,
         claim: Claim::equal(Expression::symbol("1cm"), Expression::symbol("other")),
-        label: "by arithmetic".into(),
     });
-    assert!(verify_proof(&s, &bad_kind)
+    assert!(pythagoras_core::verify_proof_with_external(&s, &bad_kind)
         .unwrap_err()
         .to_string()
         .contains("different kinds"));

@@ -226,7 +226,7 @@ fn main() -> ExitCode {
                         return ExitCode::FAILURE;
                     }
                     println!(
-                        "OK ({path}): {} check(s) passed, {} proof(s) verified (0 contradiction(s)).",
+                        "OK ({path}): {} check(s) passed, {} proof(s) verified. No contradictions detected.",
                         report.checks_passed,
                         report.proofs.len()
                     );

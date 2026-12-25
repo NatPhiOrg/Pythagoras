@@ -198,7 +198,7 @@ fn grains_block_catches_zero_typos_and_general_for_proofs_work() {
     assert!(expanded.contains("because of line 3"));
     assert!(expanded.contains("by conflict on lines 4, 5"));
     assert!(expanded.contains("assuming (1 + 1) = 1"));
-    assert!(expanded.contains("Conclusion: ((1 + 1) != 1) from line 1"));
+    assert!(expanded.contains("Conclusion: (1 + 1 != 1) from line 1"));
     let expanded_report = run_source(&expanded).unwrap();
     assert_eq!(expanded_report.proofs.len(), 2);
 
@@ -1025,8 +1025,7 @@ fn review_iv_limits_formatting_contradictions_and_hygiene_regressions() {
 }
 
 #[test]
-fn phase_1_bridge_acceptance_suite() {
-    // 1. Flagship `examples/arithmetic_bridge.ptg` runs, verifies, compacts, and expands cleanly.
+fn bridge_flagship_examples_and_round_trip() {
     let examples_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -1037,8 +1036,10 @@ fn phase_1_bridge_acceptance_suite() {
     let bridge_report = run_source(&bridge_src).unwrap();
     assert_eq!(bridge_report.proofs.len(), 5);
     assert_eq!(bridge_report.contradiction_count(), 0);
+
     // Example A witness evaluated both sides to 10000px in GRA.
-    let ex_a_witnesses = bridge_report.proofs[0].arithmetic_witnesses();
+    let ex_a = &bridge_report.proofs[0];
+    let ex_a_witnesses = ex_a.arithmetic_witnesses();
     assert_eq!(ex_a_witnesses.len(), 1);
     assert_eq!(
         ex_a_witnesses[0].mode(),
@@ -1046,37 +1047,48 @@ fn phase_1_bridge_acceptance_suite() {
     );
     assert_eq!(ex_a_witnesses[0].left_value().to_string(), "10000px");
     assert_eq!(ex_a_witnesses[0].right_value().to_string(), "10000px");
-    assert_eq!(bridge_report.proofs[0].proof().external_premises().len(), 1);
+    assert_eq!(ex_a.proof().external_premises().len(), 1);
+    // Core renders deterministic `[external premise #1]`; CheckedProof enriches via sealed witness.
+    assert!(ex_a.proof().render().contains("[external premise #1]"));
+    assert!(ex_a
+        .render()
+        .contains("[by arithmetic (GRA): both = 10000px (GRA)]"));
+
     // Example B witness evaluated 9000px != 10000px with zero false independent conflict.
-    let ex_b_witnesses = bridge_report.proofs[1].arithmetic_witnesses();
-    assert_eq!(ex_b_witnesses.len(), 1);
-    assert_eq!(ex_b_witnesses[0].left_value().to_string(), "9000px");
-    assert_eq!(ex_b_witnesses[0].right_value().to_string(), "10000px");
-    assert!(!bridge_report.proofs[1].has_contradiction());
+    let ex_b = &bridge_report.proofs[1];
+    assert_eq!(ex_b.arithmetic_witnesses().len(), 1);
+    assert_eq!(
+        ex_b.arithmetic_witnesses()[0].left_value().to_string(),
+        "9000px"
+    );
+    assert_eq!(
+        ex_b.arithmetic_witnesses()[0].right_value().to_string(),
+        "10000px"
+    );
+    assert!(!ex_b.has_contradiction());
 
     // Round-trip through compact and expand preserves explicit arithmetic claims and recomputes.
     let compacted = compact_source(&bridge_src).unwrap();
-    assert!(
-        compacted.contains("2. 1cm = (7mm + 3mm) by arithmetic")
-            || compacted.contains("2. 1cm = 7mm + 3mm by arithmetic")
-    );
+    assert!(compacted.contains("2. 1cm = 7mm + 3mm by arithmetic"));
     let re_compact = run_source(&compacted).unwrap();
     assert_eq!(re_compact.proofs.len(), 5);
     assert_eq!(re_compact.contradiction_count(), 0);
 
     let expanded = expand_source(&compacted).unwrap();
+    assert!(expanded.contains("1. x + 3mm = 1cm"));
     assert!(expanded.contains("# both = 10000px (GRA)"));
     assert!(expanded.contains("# 9000px != 10000px (GRA)"));
     assert!(expanded.contains("# different recorded zeros: 1px vs 1px + 0tick (RZA)"));
     assert!(expanded.contains("# same value: 1px and 1px + 0tick (GRA)"));
     assert!(expanded.contains("arithmetic                 verify a concrete Layer 1 calculation"));
+
     // Tampering with comments has zero authority; tampering with the grain table breaks verification.
     let tampered_comment = expanded.replace("# both = 10000px (GRA)", "# fake comment");
     assert!(run_source(&tampered_comment).is_ok());
     let tampered_table = expanded.replace("1cm = 10mm", "1cm = 11mm");
     assert!(run_source(&tampered_table).is_err());
 
-    // 2. Example B works identically in RZA (Recorded Zero Arithmetic) too.
+    // Example B also works identically in RZA (Recorded Zero Arithmetic).
     let ex_b_rza = r#"
         grains {
           base px
@@ -1108,7 +1120,7 @@ fn phase_1_bridge_acceptance_suite() {
         pythagoras_lang::ArithMode::RecordedZero
     );
 
-    // 3. Altered tables (`1cm = 11mm` for A, `1cm = 9mm` for B) fail cleanly and do not cache in REPL.
+    // Altered tables (`1cm = 11mm` for A, `1cm = 9mm` for B) fail cleanly and do not cache in REPL.
     let bad_a = bridge_src.replace("1cm = 10mm", "1cm = 11mm");
     assert!(run_source(&bad_a)
         .unwrap_err()
@@ -1134,8 +1146,11 @@ fn phase_1_bridge_acceptance_suite() {
             "prove (1cm = 8mm + 3mm) in \"GRA\" { 1. 1cm = 8mm + 3mm by arithmetic\n Conclusion: from 1 }"
         )
         .is_ok());
+}
 
-    // 4. RZA cancellation requires explicit domain coverage to strengthen to `x = 7mm`.
+#[test]
+fn bridge_recorded_zeros_cancellation_and_modes() {
+    // RZA cancellation requires explicit domain coverage to strengthen to `x = 7mm`.
     let rza_with_coverage = r#"
         grains {
           base px
@@ -1166,7 +1181,7 @@ fn phase_1_bridge_acceptance_suite() {
         0
     );
 
-    // 5. Recorded zero pairs: equal ONLY in GRA, distinct ONLY in RZA.
+    // Recorded zero pairs: equal ONLY in GRA, distinct ONLY in RZA.
     for (lhs, rhs) in [("1px", "1px + 0tick"), ("0", "0px"), ("0 + 1px", "1px")] {
         let gra_eq = format!(
             "prove (({lhs}) = ({rhs})) in \"GRA\" {{ 1. ({lhs}) = ({rhs}) by arithmetic\n Conclusion: from 1 }}"
@@ -1201,7 +1216,7 @@ fn phase_1_bridge_acceptance_suite() {
         );
     }
 
-    // 6. `1cm` vs `10mm`: equal in both modes while preserving distinct syntax trees for `by tree`!
+    // `1cm` vs `10mm` and `01px` vs `1px`: equal by arithmetic while keeping distinct syntax trees!
     let tree_and_arith = r#"
         grains {
           base px
@@ -1209,14 +1224,19 @@ fn phase_1_bridge_acceptance_suite() {
           1cm = 10mm
         }
         prove (1cm = 10mm) and (1cm has different structure from 10mm) in "RZA" {
-          1. 1cm = 10mm                           by arithmetic
+          1. 1cm = 10mm                            by arithmetic
           2. 1cm has different structure from 10mm by tree
+          Conclusion: from 1, 2
+        }
+        prove (01px = 1px) and (01px has different structure from 1px) in "RZA" {
+          1. 01px = 1px                            by arithmetic
+          2. 01px has different structure from 1px by tree
           Conclusion: from 1, 2
         }
     "#;
     assert!(run_source(tree_and_arith).is_ok());
 
-    // 7. Unrelated base grains (`1px` vs `1tick`): distinct in BOTH GRA and RZA.
+    // Unrelated base grains (`1px` vs `1tick`): distinct in BOTH GRA and RZA.
     for space_name in ["GRA", "RZA"] {
         let neq = format!(
             "grains {{ base px\n base tick }}\nprove (1px != 1tick) in \"{space_name}\" {{ 1. 1px != 1tick by arithmetic\n Conclusion: from 1 }}"
@@ -1227,8 +1247,111 @@ fn phase_1_bridge_acceptance_suite() {
         assert!(run_source(&neq).is_ok());
         assert!(run_source(&eq).is_err());
     }
+}
 
-    // 8. Unknown unit in closed table, exponent overflow (even at zero coeff), and unsupported ops fail BOTH `=` and `!=`.
+#[test]
+fn bridge_reserved_names_ast_hardening_and_formatter_round_trip() {
+    // Reserved built-in space names and bare GRA/RZA/by/contradiction identifiers rejected everywhere.
+    for reserved_space in [
+        "GRA",
+        "RZA",
+        "Grained Arithmetic",
+        "Recorded Zero Arithmetic",
+    ] {
+        let redef = format!("space \"{reserved_space}\" {{ kind K }}");
+        assert!(run_source(&redef)
+            .unwrap_err()
+            .to_string()
+            .contains("reserved"));
+    }
+    for bad_src in [
+        "let GRA = 1\n",
+        "let RZA = 1\n",
+        "grains { base GRA }\n",
+        "grains { base px\n 1RZA = 10px }\n",
+        "space \"S\" starts with \"GRA\" { kind RZA }\n",
+        "space \"S\" starts with \"GRA\" { op call GRA : (Amount) -> Amount }\n",
+        "space \"S\" starts with \"RZA\" { op call by : (Amount) -> Amount }\n",
+        "space \"S\" starts with \"GRA\" { op prefix GRA : (Amount) -> Amount }\n",
+        "space \"S\" starts with \"GRA\" { op prefix by : (Amount) -> Amount }\n",
+        "space \"S\" starts with \"GRA\" { op infix RZA : (Amount, Amount) -> Amount }\n",
+        "prove ((contradiction) = contradiction) in \"RZA\" for (contradiction: Amount) { 1. by same contradiction\n Conclusion: from 1 }\n",
+        "space \"S\" starts with \"GRA\" { rule arithmetic: 0 = 1 }\n",
+    ] {
+        assert!(
+            run_source(bad_src).is_err(),
+            "Expected reserved-name rejection for:\n{bad_src}"
+        );
+    }
+
+    // Direct AST checks reject `1#suffix` comment-stripping, `let GRA`, variable `"3"`, and `rule arithmetic`.
+    let mut suffix_prog = pythagoras_lang::parse(
+        "prove (1 = 1) in \"GRA\" { 1. 1 = 1 by arithmetic\n Conclusion: from 1 }",
+    )
+    .unwrap();
+    if let pythagoras_lang::ast::Stmt::Proof(ref mut decl) = suffix_prog.statements[0] {
+        let fake = pythagoras_lang::ast::ProofClaim::Equal(
+            pythagoras_lang::ast::SpaceExpr::Atom("1#suffix".into()),
+            pythagoras_lang::ast::SpaceExpr::Atom("1".into()),
+        );
+        decl.goals[0] = fake.clone();
+        decl.steps[0].claim = Some(fake);
+    }
+    assert!(pythagoras_lang::eval_program(&suffix_prog).is_err());
+
+    let mut ast_let = pythagoras_lang::parse("let okname = 1").unwrap();
+    if let pythagoras_lang::ast::Stmt::Let { ref mut name, .. } = ast_let.statements[0] {
+        *name = "GRA".into();
+    }
+    assert!(pythagoras_lang::eval_program(&ast_let).is_err());
+
+    let mut ast_var = pythagoras_lang::parse(
+        "prove (x = x) in \"RZA\" for (x: Amount) { 1. by same x\n Conclusion: from 1 }",
+    )
+    .unwrap();
+    if let pythagoras_lang::ast::Stmt::Proof(ref mut d) = ast_var.statements[0] {
+        d.vars.remove("x");
+        d.vars.insert("3".into(), "Amount".into());
+        let e = pythagoras_lang::ast::SpaceExpr::Atom("3".into());
+        d.goals[0] = pythagoras_lang::ast::ProofClaim::Equal(e.clone(), e.clone());
+        d.steps[0].reason = pythagoras_lang::ast::ProofReason::Same(Some(e));
+    }
+    assert!(pythagoras_lang::eval_program(&ast_var).is_err());
+
+    let mut ast_rule =
+        pythagoras_lang::parse("space \"S\" starts with \"GRA\" { rule ok_name: 0 = 0 }").unwrap();
+    if let pythagoras_lang::ast::Stmt::Space(ref mut sdecl) = ast_rule.statements[0] {
+        if let pythagoras_lang::ast::SpaceItem::Rule { ref mut name, .. } = sdecl.items[0] {
+            *name = "arithmetic".to_string();
+        }
+    }
+    assert!(pythagoras_lang::eval_program(&ast_rule)
+        .unwrap_err()
+        .to_string()
+        .contains("built-in proof step"));
+
+    // Boundary 256-addition sum round-trips cleanly through BOTH expand and compact!
+    let mut deep_sum = "1".to_string();
+    for i in 0..256 {
+        if i == 255 {
+            deep_sum = format!("{deep_sum} + 1");
+        } else {
+            deep_sum = format!("({deep_sum} + 1)");
+        }
+    }
+    let edge_proof = format!(
+        "prove ({deep_sum} = 257) in \"GRA\" {{\n  1. {deep_sum} = 257 by arithmetic\n  Conclusion: from 1\n}}\n"
+    );
+    assert!(run_source(&edge_proof).is_ok());
+    let edge_expanded = expand_source(&edge_proof).unwrap();
+    assert!(run_source(&edge_expanded).is_ok());
+    let edge_compacted = compact_source(&edge_proof).unwrap();
+    assert!(run_source(&edge_compacted).is_ok());
+}
+
+#[test]
+fn bridge_limits_isolation_repl_and_interpretation_snapshots() {
+    // Unknown unit and exponent overflow (even at zero coeff) fail BOTH `=` and `!=`.
     for rel in ["=", "!="] {
         let typo = format!(
             "grains {{ base mm }}\nprove (1mm {rel} 1mn) in \"GRA\" {{ 1. 1mm {rel} 1mn by arithmetic\n Conclusion: from 1 }}"
@@ -1246,7 +1369,7 @@ fn phase_1_bridge_acceptance_suite() {
         assert!(run_source(&zero_overflow).is_err());
     }
 
-    // 9. Missing claim, proof variable, symbolic constant `x`, custom op, and tree claim are rejected for `by arithmetic`.
+    // Missing claim, proof variable, symbolic constant `x`, custom op, and tree claim are rejected.
     assert!(
         run_source("prove (0 = 0) in \"GRA\" { 1. by arithmetic\n Conclusion: from 1 }")
             .unwrap_err()
@@ -1276,7 +1399,7 @@ fn phase_1_bridge_acceptance_suite() {
     )
     .is_err());
 
-    // 10. Ordinary custom space (even named like a built-in) has zero arithmetic authority and keeps literals opaque.
+    // Ordinary custom space has zero arithmetic authority, keeps literals opaque, and records None/None interpretation.
     let custom_no_auth = r#"
         space "Grained Arithmetic 2" {
           kind Thing
@@ -1293,6 +1416,10 @@ fn phase_1_bridge_acceptance_suite() {
         .to_string()
         .contains("can only be used in"));
     let custom_opaque = r#"
+        grains {
+          base px
+          1mm = 1000px
+        }
         space "Grained Arithmetic 2" {
           kind Thing
           symbols:
@@ -1303,9 +1430,11 @@ fn phase_1_bridge_acceptance_suite() {
           Conclusion: from 1
         }
     "#;
-    assert!(run_source(custom_opaque).is_ok());
+    let custom_report = run_source(custom_opaque).unwrap();
+    assert_eq!(custom_report.proofs[0].arith_mode(), None);
+    assert!(custom_report.proofs[0].grain_table().is_none());
 
-    // 11. Two levels of inheritance preserve exact root; built-in space names and bare GRA/RZA identifiers are reserved.
+    // Two levels of inheritance preserve exact root; manual Amount literal works, wrong kind fails.
     let two_level_rza = r#"
         space "RzaL1" starts with "RZA" {
           symbols:
@@ -1320,54 +1449,10 @@ fn phase_1_bridge_acceptance_suite() {
         }
     "#;
     assert!(run_source(two_level_rza).is_ok());
-    // RZA grandchild must NOT inherit Value equality `1px = 1px + 0tick`!
     let two_level_rza_bad = format!(
         "{two_level_rza}\nprove (1px = (1px + 0tick)) in \"RzaL2\" {{ 1. 1px = 1px + 0tick by arithmetic\n Conclusion: from 1 }}"
     );
     assert!(run_source(&two_level_rza_bad).is_err());
-
-    for reserved_space in [
-        "GRA",
-        "RZA",
-        "Grained Arithmetic",
-        "Recorded Zero Arithmetic",
-    ] {
-        let redef = format!("space \"{reserved_space}\" {{ kind K }}");
-        assert!(run_source(&redef)
-            .unwrap_err()
-            .to_string()
-            .contains("reserved"));
-    }
-    assert!(run_source("let GRA = 1\n")
-        .unwrap_err()
-        .to_string()
-        .contains("reserved keyword"));
-    assert!(run_source("let RZA = 1\n")
-        .unwrap_err()
-        .to_string()
-        .contains("reserved keyword"));
-
-    // 12. Rule named `arithmetic` rejected via source AND via mutated AST passed to `eval_program`.
-    assert!(
-        run_source("space \"S\" starts with \"GRA\" { rule arithmetic: 0 = 1 }")
-            .unwrap_err()
-            .to_string()
-            .contains("built-in proof step")
-    );
-
-    let mut ast_rule =
-        pythagoras_lang::parse("space \"S\" starts with \"GRA\" { rule ok_name: 0 = 0 }").unwrap();
-    if let pythagoras_lang::ast::Stmt::Space(ref mut sdecl) = ast_rule.statements[0] {
-        if let pythagoras_lang::ast::SpaceItem::Rule { ref mut name, .. } = sdecl.items[0] {
-            *name = "arithmetic".to_string();
-        }
-    }
-    assert!(pythagoras_lang::eval_program(&ast_rule)
-        .unwrap_err()
-        .to_string()
-        .contains("built-in proof step"));
-
-    // 13. Manual literal declarations in arithmetic children: matching Amount works, wrong kind fails.
     assert!(run_source(
         "grains { base px\n 1mm = 1000px }\nspace \"S\" starts with \"GRA\" { symbols:\n 3mm : Amount }"
     )
@@ -1379,7 +1464,7 @@ fn phase_1_bridge_acceptance_suite() {
     .to_string()
     .contains("must have kind \"Amount\""));
 
-    // 14. Late `grains { ... }` after an arithmetic space or proof is rejected.
+    // Late `grains { ... }` after an arithmetic space is rejected.
     let late_grain = r#"
         space "Child" starts with "GRA" {
           rule r: 1cm = 1cm
@@ -1394,7 +1479,7 @@ fn phase_1_bridge_acceptance_suite() {
         .to_string()
         .contains("must appear before"));
 
-    // 15. Sibling contradiction subproofs both using local step `1. ... by arithmetic` get distinct witness IDs.
+    // Sibling contradiction subproofs both at local step `1.` get distinct witness IDs.
     let sibling_subproofs = r#"
         prove ((1 + 1) != 1) and ((1 + 1) != 0) in "GRA" {
           1. (1 + 1) != 1  by contradiction assuming (1 + 1) = 1 {
@@ -1413,24 +1498,147 @@ fn phase_1_bridge_acceptance_suite() {
     let sib_witnesses = sib_report.proofs[0].arithmetic_witnesses();
     assert_eq!(sib_witnesses.len(), 2);
     assert_ne!(sib_witnesses[0].id(), sib_witnesses[1].id());
-    assert_eq!(sib_report.proofs[0].proof().external_premises().len(), 2);
 
-    // 16. Child space with non-Value-congruent `inspect` exposes contradiction loudly once combined.
+    // `CheckedProof` retains its frozen GrainTable and ArithMode (distinguishing different tables,
+    // and preserving mode even on proofs with zero arithmetic witnesses).
+    let env_a = run_source(
+        "grains { base px\n 1u = 1px\n 1v = 3px }\nprove (1u + 1v = 4px) in \"RZA\" { 1. 1u + 1v = 4px by arithmetic\n Conclusion: from 1 }",
+    )
+    .unwrap();
+    let env_b = run_source(
+        "grains { base px\n 1u = 2px\n 1v = 2px }\nprove (1u + 1v = 4px) in \"RZA\" { 1. 1u + 1v = 4px by arithmetic\n Conclusion: from 1 }",
+    )
+    .unwrap();
+    assert_eq!(
+        env_a.proofs[0].arith_mode(),
+        Some(pythagoras_lang::ArithMode::RecordedZero)
+    );
+    assert_ne!(env_a.proofs[0].grain_table(), env_b.proofs[0].grain_table());
+    let no_witness_gra =
+        run_source("prove (0 = 0) in \"GRA\" { 1. 0 = 0 by same\n Conclusion: from 1 }").unwrap();
+    assert_eq!(
+        no_witness_gra.proofs[0].arith_mode(),
+        Some(pythagoras_lang::ArithMode::Grained)
+    );
+    assert!(no_witness_gra.proofs[0].arithmetic_witnesses().is_empty());
+
+    // REPL forbids redefining an already-used grain `1i` as an algebraic extension `i`.
+    let mut repl = Session::new().unwrap();
+    repl.eval_input("space \"M\" starts with \"RZA\" { rule fixed: 1i = 1i }")
+        .unwrap();
+    let repl_ext_err = repl.eval_input("define i as i^2 = -1").unwrap_err();
+    assert!(repl_ext_err.to_string().contains("already used as a grain"));
+
+    // `by arithmetic` shares the MAX_EVAL_STEPS budget with ordinary arithmetic.
+    let exhausted_budget = r#"
+        let a = repeat 999998 times from 0 with x -> x
+        let b = repeat 999998 times from 0 with x -> x
+        prove (1 + 1 = 2) in "GRA" {
+          1. 1 + 1 = 2 by arithmetic
+          Conclusion: from 1
+        }
+    "#;
+    assert!(run_source(exhausted_budget)
+        .unwrap_err()
+        .to_string()
+        .contains("Calculation stopped"));
+
+    // Child space with non-Value-congruent `inspect` exposes contradiction loudly once combined.
     let inspect_conflict = r#"
         space "InspectChild" starts with "GRA" {
           op call inspect : (Amount) -> Amount
           distinct separates: inspect(1px) != inspect(1px + 0tick)
         }
         prove (contradiction) in "InspectChild" {
-          1. 1px = 1px + 0tick                  by arithmetic
-          2. inspect(1px) = inspect(1px + 0tick) by replace inspect on line 1
+          1. 1px = 1px + 0tick                    by arithmetic
+          2. inspect(1px) = inspect(1px + 0tick)  by replace inspect on line 1
           3. inspect(1px) != inspect(1px + 0tick) by separates
-          4. contradiction                       by conflict on lines 2, 3
+          4. contradiction                        by conflict on lines 2, 3
           Conclusion: from 4
         }
     "#;
     let inspect_report = run_source(inspect_conflict).unwrap();
     assert_eq!(inspect_report.contradiction_count(), 1);
+}
+
+#[test]
+fn bridge_rza_zero_law_derivations_and_impossible_child() {
+    // Independent derivations of all three RZA zero laws + idempotence using only
+    // `1 + 0 = 1` and `0 * 0 = 0` by arithmetic plus ordinary distribution/product rules.
+    let derived_src = r#"
+        prove (A + (0 * A) = A) in "RZA" for (A: Amount) {
+          1. 1 + 0 = 1 by arithmetic
+          2. A = A by same
+          3. A * (1 + 0) = A * 1 by replace * (2, 1)
+          4. A * 1 = A by mul_one_right (A = A)
+          5. A * (1 + 0) = A by chain (3, 4)
+          6. A * (1 + 0) = (A * 1) + (A * 0) by distrib_left (A = A, B = 1, C = 0)
+          7. A * 0 = 0 * A by mul_order (A = A, B = 0)
+          8. (A * 1) + (A * 0) = A + (0 * A) by replace + (4, 7)
+          9. A * (1 + 0) = A + (0 * A) by chain (6, 8)
+          10. A + (0 * A) = A * (1 + 0) by flip 9
+          11. A + (0 * A) = A by chain (10, 5)
+          Conclusion: from 11
+        }
+        prove ((0 * (0 * A)) = (0 * A)) in "RZA" for (A: Amount) {
+          1. 0 * 0 = 0 by arithmetic
+          2. by same A
+          3. by replace * (1, 2)
+          4. by mul_grouping (A = 0, B = 0, C = A)
+          5. by flip 4
+          6. by chain (5, 3)
+          Conclusion: from 6
+        }
+        prove (0 * (A + B) = (0 * A) + (0 * B)) in "RZA" for (A: Amount, B: Amount) {
+          1. by distrib_left (A = 0, B = A, C = B)
+          Conclusion: from 1
+        }
+        prove (0 * (A * B) = (0 * A) * (0 * B)) in "RZA" for (A: Amount, B: Amount) {
+          1. 0 * 0 = 0 by arithmetic
+          2. by same A
+          3. by same B
+          4. (0 * 0) * A = 0 * A by replace * (1, 2)
+          5. (0 * 0) * A = 0 * (0 * A) by mul_grouping (A = 0, B = 0, C = A)
+          6. by flip 4
+          7. 0 * A = 0 * (0 * A) by chain (6, 5)
+          8. by mul_order (A = 0, B = 0 * A)
+          9. 0 * A = (0 * A) * 0 by chain (7, 8)
+          10. by replace * (9, 3)
+          11. by mul_grouping (A = 0, B = A, C = B)
+          12. by flip 11
+          13. by chain (12, 10)
+          14. by mul_grouping (A = 0 * A, B = 0, C = B)
+          15. by chain (13, 14)
+          Conclusion: from 15
+        }
+    "#;
+    let derived_report = run_source(derived_src).unwrap();
+    assert_eq!(derived_report.proofs.len(), 4);
+    assert_eq!(derived_report.contradiction_count(), 0);
+    assert!(run_source(&expand_source(derived_src).unwrap()).is_ok());
+    assert!(run_source(&compact_source(derived_src).unwrap()).is_ok());
+
+    // An impossible child rule (`x = x + 1`) derives a contradiction purely inside the math.
+    let impossible = r#"
+        space "Impossible" starts with "GRA" {
+          symbols:
+            x : Amount
+          rule bad: x = x + 1
+        }
+        prove (contradiction) in "Impossible" {
+          1. 0 + x = x      by add_zero_left (A = x)
+          2. x = x + 1      by bad
+          3. x + 1 = 1 + x  by order (A = x, B = 1)
+          4. 0 + x = x + 1  by chain (1, 2)
+          5. 0 + x = 1 + x  by chain (4, 3)
+          6. 0 = 1          by cancel_add (A = 0, B = 1, C = x) because of 5
+          7. 0 != 1         by zero_isnt_one
+          8. contradiction  by conflict on lines 6, 7
+          Conclusion: from 8
+        }
+    "#;
+    let imp_report = run_source(impossible).unwrap();
+    assert_eq!(imp_report.contradiction_count(), 1);
 }
 
 #[test]

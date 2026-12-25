@@ -13,7 +13,8 @@ use pythagoras_arith::{
     Ratio, SignedCount, Unit,
 };
 use pythagoras_core::{
-    verify_proof, Claim, Expression, Fact, ProofScript, Space, Step, VerifiedProof, VerifiedStep,
+    verify_proof, verify_proof_with_external, Claim, Expression, Fact, Notation, ProofScript,
+    Space, Step, VerifiedProof, VerifiedStep,
 };
 
 use crate::ast::{
@@ -26,7 +27,9 @@ use crate::builtin_spaces::{
 };
 use crate::error::{LangError, LangResult};
 use crate::lexer::{lex, TokenKind};
-use crate::parser::{parse, parse_repl_input, ReplInput};
+use crate::parser::{
+    parse, parse_repl_input, validate_binding_name, validate_infix_word_name, ReplInput,
+};
 
 /// Maximum loop count allowed in a `.ptg` `repeat` expression so accidental giant
 /// counts fail fast instead of hanging.
@@ -176,12 +179,16 @@ impl ArithmeticWitness {
 }
 
 /// One verified Layer 0 proof paired with the exact 1-based step number(s)
-/// cited in the `.ptg` `Conclusion:` clause and any sealed Layer 1 arithmetic witnesses.
+/// cited in the `.ptg` `Conclusion:` clause, its arithmetic interpretation
+/// (if checked inside `"GRA"`, `"RZA"`, or a descendant), and any sealed Layer 1
+/// arithmetic witnesses.
 #[derive(Debug, Clone)]
 pub struct CheckedProof {
     proof: VerifiedProof,
     cited_steps: Vec<usize>,
     arithmetic_witnesses: Vec<ArithmeticWitness>,
+    arith_mode: Option<ArithMode>,
+    grain_table: Option<GrainTable>,
 }
 
 impl CheckedProof {
@@ -213,6 +220,18 @@ impl CheckedProof {
         self.arithmetic_witnesses.iter().find(|w| w.id == id)
     }
 
+    /// Returns the arithmetic mode (`GRA` or `RZA`) of the space in which this proof
+    /// was checked, or `None` for pure symbolic spaces.
+    pub fn arith_mode(&self) -> Option<ArithMode> {
+        self.arith_mode
+    }
+
+    /// Returns a snapshot of the frozen [`GrainTable`] active when this proof was checked
+    /// (always `None` for pure symbolic spaces or arithmetic spaces with no explicit `grains` block).
+    pub fn grain_table(&self) -> Option<&GrainTable> {
+        self.grain_table.as_ref()
+    }
+
     /// Returns `true` if this proof contains any top-level or assumption-independent contradiction.
     pub fn has_contradiction(&self) -> bool {
         self.proof.has_contradiction()
@@ -224,9 +243,65 @@ impl CheckedProof {
         self.proof.contradiction_warnings()
     }
 
-    /// Render the underlying verified proof in plain English.
+    /// Render the verified proof in plain English, enriching steps backed by a
+    /// matching sealed [`ArithmeticWitness`] with their verified arithmetic summary.
     pub fn render(&self) -> String {
-        self.proof.render()
+        if self.arithmetic_witnesses.is_empty() {
+            return self.proof.render();
+        }
+        let space = self.proof.space();
+        let mut lines = Vec::with_capacity(self.proof.steps().len().saturating_add(4));
+        lines.push(format!(
+            "proof \"{}\" in space \"{}\":",
+            self.proof.title(),
+            space.name(),
+        ));
+        for warning in self.contradiction_warnings() {
+            lines.push(format!("  WARNING: {warning}"));
+        }
+        render_checked_steps(self, space, self.proof.steps(), 2, &mut lines);
+        lines.join("\n")
+    }
+}
+
+fn render_checked_steps(
+    checked: &CheckedProof,
+    space: &Space,
+    steps: &[VerifiedStep],
+    indent: usize,
+    out: &mut Vec<String>,
+) {
+    let pad = " ".repeat(indent);
+    for step in steps {
+        let label = if step.step_number() == 0 {
+            "assumption".to_string()
+        } else {
+            format!("step {}", step.step_number())
+        };
+        let reason = match step
+            .external_premise_id()
+            .and_then(|id| checked.arithmetic_witness(id))
+        {
+            Some(witness) => format!(
+                "by arithmetic ({}): {}",
+                witness.mode().label(),
+                witness.summary()
+            ),
+            None => step.reason().to_string(),
+        };
+        out.push(format!(
+            "{pad}{label}: {}  [{reason}]",
+            step.fact().format_in(space),
+        ));
+        if !step.sub_steps().is_empty() {
+            render_checked_steps(
+                checked,
+                space,
+                step.sub_steps(),
+                indent.saturating_add(4),
+                out,
+            );
+        }
     }
 }
 
@@ -335,7 +410,7 @@ impl Session {
                         out.push(line.clone());
                     }
                     for checked in self.env.proofs.get(prev_proofs..).unwrap_or(&[]) {
-                        out.push(checked.proof.render());
+                        out.push(checked.render());
                     }
                     match stmt {
                         Stmt::Let { .. } | Stmt::Check { .. } => match note {
@@ -424,16 +499,7 @@ impl Env {
     }
 
     fn tick_step(&mut self, line: usize) -> LangResult<()> {
-        self.eval_steps = self.eval_steps.saturating_add(1);
-        if self.eval_steps > MAX_EVAL_STEPS {
-            return Err(LangError::at(
-                line,
-                format!(
-                    "Calculation stopped after {MAX_EVAL_STEPS} steps to avoid running forever."
-                ),
-            ));
-        }
-        Ok(())
+        tick_eval_step(line, &mut self.eval_steps)
     }
 
     fn lookup_var(&self, name: &str) -> Option<&Value> {
@@ -473,11 +539,13 @@ impl Env {
                 }
                 let mut table = GrainTable::new();
                 for decl in decls {
-                    let (dline, dname) = match decl {
-                        GrainDecl::Base { line, name } | GrainDecl::Derived { line, name, .. } => {
-                            (*line, name.as_str())
+                    let (dline, dname, what) = match decl {
+                        GrainDecl::Base { line, name } => (*line, name.as_str(), "base grain name"),
+                        GrainDecl::Derived { line, name, .. } => {
+                            (*line, name.as_str(), "derived grain name")
                         }
                     };
+                    validate_binding_name(dline, dname, what)?;
                     if self.extensions.contains_key(dname) {
                         return Err(LangError::at(
                             dline,
@@ -510,6 +578,7 @@ impl Env {
                 Ok(StmtNote::None)
             }
             Stmt::Let { line, name, expr } => {
+                validate_binding_name(*line, name, "variable name")?;
                 if self.extensions.contains_key(name) {
                     return Err(LangError::at(
                         *line,
@@ -543,6 +612,13 @@ impl Env {
                 locals,
                 body,
             } => {
+                validate_binding_name(*line, name, "function name")?;
+                for p in params {
+                    validate_binding_name(*line, p, "parameter name")?;
+                }
+                for (lline, lname, _) in locals {
+                    validate_binding_name(*lline, lname, "local variable name")?;
+                }
                 if !self.interactive && self.functions.contains_key(name) {
                     return Err(LangError::at(
                         *line,
@@ -570,6 +646,7 @@ impl Env {
                 symbol,
                 square_law,
             } => {
+                validate_binding_name(*line, symbol, "extension symbol")?;
                 if !self.interactive
                     && (self.globals.contains_key(symbol) || self.extensions.contains_key(symbol))
                 {
@@ -578,11 +655,11 @@ impl Env {
                         format!("Symbol \"{symbol}\" is already defined."),
                     ));
                 }
-                if !self.interactive && self.used_grains.contains(symbol) {
+                if self.used_grains.contains(symbol) {
                     return Err(LangError::at(
                         *line,
                         format!(
-                            "Cannot define algebraic extension \"{symbol}\" because \"{symbol}\" was already used as a grain earlier in this file."
+                            "Cannot define algebraic extension \"{symbol}\" because \"{symbol}\" was already used as a grain earlier in this file or session."
                         ),
                     ));
                 }
@@ -1631,6 +1708,7 @@ impl Env {
             match item {
                 SpaceItem::Kinds { line, names } => {
                     for k in names {
+                        validate_binding_name(*line, k, "kind name")?;
                         space
                             .add_kind(k)
                             .map_err(|e| LangError::at(*line, e.message))?;
@@ -1638,6 +1716,9 @@ impl Env {
                 }
                 SpaceItem::Symbols { line, names, kind } => {
                     for sym in names {
+                        if !is_amount_literal_token(sym) {
+                            validate_binding_name(*line, sym, "symbol name")?;
+                        }
                         if arith_mode.is_some() && is_amount_literal_token(sym) {
                             if kind != "Amount" {
                                 return Err(LangError::at(
@@ -1670,6 +1751,27 @@ impl Env {
                     inputs,
                     output,
                 } => {
+                    match notation {
+                        Notation::Call => {
+                            validate_binding_name(*line, name, "call operation name")?;
+                        }
+                        Notation::Prefix => {
+                            if name != "-"
+                                && !name.chars().all(|c| !c.is_ascii_alphanumeric() && c != '_')
+                            {
+                                validate_binding_name(*line, name, "prefix operation name")?;
+                            }
+                        }
+                        Notation::Infix => {
+                            if name
+                                .chars()
+                                .next()
+                                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                            {
+                                validate_infix_word_name(*line, name)?;
+                            }
+                        }
+                    }
                     space
                         .add_op(name, inputs.clone(), output, *notation)
                         .map_err(|e| LangError::at(*line, e.message))?;
@@ -1681,6 +1783,7 @@ impl Env {
                     conditions,
                     conclusion,
                 } => {
+                    validate_binding_name(*line, name, "rule name")?;
                     if is_reserved_proof_reason_name(name) {
                         return Err(LangError::at(
                             *line,
@@ -1688,6 +1791,9 @@ impl Env {
                                 "Cannot name a rule \"{name}\" because \"{name}\" is a built-in proof step."
                             ),
                         ));
+                    }
+                    for vname in vars.keys() {
+                        validate_binding_name(*line, vname, "variable name")?;
                     }
                     if arith_mode.is_some() {
                         for cond in conditions {
@@ -1809,6 +1915,7 @@ impl Env {
             .join(" and ");
         let mut script = ProofScript::new(title);
         for (vname, vkind) in &decl.vars {
+            validate_binding_name(decl.line, vname, "variable name")?;
             script
                 .add_var(vname, vkind)
                 .map_err(|e| LangError::at(decl.line, e.message))?;
@@ -1818,13 +1925,19 @@ impl Env {
             arith_mode,
             grain_table: self.grain_table.as_ref(),
             extensions: &self.extensions,
+            eval_steps: &mut self.eval_steps,
             next_id: 1,
             witnesses: Vec::new(),
         };
         for numbered in &decl.steps {
             script.push(lower_step(numbered, &decl.vars, false, &mut witness_ctx)?);
         }
-        let verified = verify_proof(&working_space, &script).map_err(|e| {
+        let verify_res = if witness_ctx.witnesses.is_empty() {
+            verify_proof(&working_space, &script)
+        } else {
+            verify_proof_with_external(&working_space, &script)
+        };
+        let verified = verify_res.map_err(|e| {
             let line = e
                 .step
                 .and_then(|s| decl.steps.get(s.saturating_sub(1)))
@@ -1874,15 +1987,20 @@ impl Env {
                 ));
             }
         }
-        if arith_mode.is_some() {
+        let proof_grain_table = if arith_mode.is_some() {
             self.has_run_arith = true;
             self.used_grains.extend(new_grains);
-        }
+            self.grain_table.clone()
+        } else {
+            None
+        };
         let cited_steps: Vec<usize> = decl.conclusions.iter().map(|c| c.from_step).collect();
         self.proofs.push(CheckedProof {
             proof: verified,
             cited_steps,
             arithmetic_witnesses: witness_ctx.witnesses,
+            arith_mode,
+            grain_table: proof_grain_table,
         });
         Ok(())
     }
@@ -2613,10 +2731,22 @@ fn resolve_step_ref(
     }
 }
 
+fn tick_eval_step(line: usize, eval_steps: &mut usize) -> LangResult<()> {
+    *eval_steps = eval_steps.saturating_add(1);
+    if *eval_steps > MAX_EVAL_STEPS {
+        return Err(LangError::at(
+            line,
+            format!("Calculation stopped after {MAX_EVAL_STEPS} steps to avoid running forever."),
+        ));
+    }
+    Ok(())
+}
+
 struct ProofWitnessCtx<'a> {
     arith_mode: Option<ArithMode>,
     grain_table: Option<&'a GrainTable>,
     extensions: &'a BTreeMap<String, SignedCount>,
+    eval_steps: &'a mut usize,
     next_id: usize,
     witnesses: Vec<ArithmeticWitness>,
 }
@@ -2649,13 +2779,15 @@ fn parse_amount_literal(
     let tokens = lex(raw).map_err(|e| LangError::at(line, e.message))?;
     match tokens.as_slice() {
         [tok, eof] if matches!(eof.kind, TokenKind::Eof) => match &tok.kind {
-            TokenKind::Int(digits) => {
+            TokenKind::Int(digits) if digits == raw => {
                 let count = Count::parse(digits).map_err(|e| LangError::at(line, e.message))?;
                 Ok(Amount::bare(count))
             }
             TokenKind::Grained {
-                digits, factors, ..
-            } => {
+                digits,
+                factors,
+                raw: spelling,
+            } if spelling == raw => {
                 for (name, _) in factors {
                     if let Some(law) = extensions.get(name) {
                         return Err(LangError::at(
@@ -2918,7 +3050,9 @@ fn eval_space_amount(
     vars: &BTreeMap<String, String>,
     grain_table: Option<&GrainTable>,
     extensions: &BTreeMap<String, SignedCount>,
+    eval_steps: &mut usize,
 ) -> LangResult<Amount> {
+    tick_eval_step(line, eval_steps)?;
     match expr {
         SpaceExpr::Atom(name) => {
             if vars.contains_key(name) {
@@ -2941,8 +3075,8 @@ fn eval_space_amount(
             parse_amount_literal(line, name, grain_table, extensions, &mut ignored)
         }
         SpaceExpr::Infix { op, left, right } => {
-            let l = eval_space_amount(line, left, vars, grain_table, extensions)?;
-            let r = eval_space_amount(line, right, vars, grain_table, extensions)?;
+            let l = eval_space_amount(line, left, vars, grain_table, extensions, eval_steps)?;
+            let r = eval_space_amount(line, right, vars, grain_table, extensions, eval_steps)?;
             match op.as_str() {
                 "+" => Ok(l.add(&r)),
                 "*" => l.pair(&r).map_err(|e| LangError::at(line, e.message)),
@@ -3058,6 +3192,7 @@ fn lower_step(
                 vars,
                 witness_ctx.grain_table,
                 witness_ctx.extensions,
+                witness_ctx.eval_steps,
             )?;
             let right_val = eval_space_amount(
                 line,
@@ -3065,6 +3200,7 @@ fn lower_step(
                 vars,
                 witness_ctx.grain_table,
                 witness_ctx.extensions,
+                witness_ctx.eval_steps,
             )?;
             let is_equal = match mode {
                 ArithMode::Grained => left_val.same_value(&right_val),
@@ -3109,11 +3245,7 @@ fn lower_step(
             } else {
                 Claim::distinct(lower_expr(left_expr, vars), lower_expr(right_expr, vars))
             };
-            Ok(Step::External {
-                id,
-                claim,
-                label: format!("by arithmetic ({})", mode.label()),
-            })
+            Ok(Step::External { id, claim })
         }
         ProofReason::Conflict(eq, neq) => {
             if let Some(claim) = &numbered.claim {

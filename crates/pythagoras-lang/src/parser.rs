@@ -125,9 +125,56 @@ fn is_reserved_word(word: &str) -> bool {
             | "in"
             | "direction"
             | "of"
+            | "contradiction"
             | "GRA"
             | "RZA"
     )
+}
+
+/// Returns `true` if `name` has the lexical form of a `.ptg` word identifier.
+pub(crate) fn is_word_ident(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {
+            chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
+        _ => false,
+    }
+}
+
+/// Validate that `name` is a legal non-reserved identifier for binding position `what`.
+pub(crate) fn validate_binding_name(line: usize, name: &str, what: &str) -> LangResult<()> {
+    if !is_word_ident(name) {
+        return Err(LangError::at(
+            line,
+            format!(
+                "Invalid {what} \"{name}\": names must start with a letter or '_' and contain only letters, digits, and '_'."
+            ),
+        ));
+    }
+    if is_reserved_word(name) {
+        return Err(LangError::at(
+            line,
+            format!("Cannot use reserved keyword \"{name}\" as {what}."),
+        ));
+    }
+    Ok(())
+}
+
+/// Validate a word name used as an infix operation (allows `"then"`, rejects other keywords/delimiters).
+pub(crate) fn validate_infix_word_name(line: usize, name: &str) -> LangResult<()> {
+    if name == "then" {
+        return Ok(());
+    }
+    if is_reserved_infix_word(name) {
+        return Err(LangError::at(
+            line,
+            format!(
+                "Cannot use \"{name}\" as an infix operation name because \"{name}\" separates proof or space clauses."
+            ),
+        ));
+    }
+    validate_binding_name(line, name, "infix operation name")
 }
 
 fn is_reserved_proof_reason(word: &str) -> bool {
@@ -186,12 +233,7 @@ impl Parser {
     fn expect_binding_name(&mut self, what: &str) -> LangResult<String> {
         let line = self.line();
         let name = self.expect_ident(what)?;
-        if is_reserved_word(&name) {
-            return Err(LangError::at(
-                line,
-                format!("Cannot use reserved keyword \"{name}\" as {what}."),
-            ));
-        }
+        validate_binding_name(line, &name, what)?;
         Ok(name)
     }
     fn peek(&self) -> &Token {
@@ -497,7 +539,7 @@ impl Parser {
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
             let dline = self.line();
             if self.consume_word("base") {
-                let name = self.expect_ident("base grain name")?;
+                let name = self.expect_binding_name("base grain name")?;
                 self.expect_stmt_end()?;
                 decls.push(GrainDecl::Base { line: dline, name });
             } else {
@@ -516,6 +558,7 @@ impl Parser {
                                 format!("Grain declaration left side cannot have exponent ^{exp}."),
                             ));
                         }
+                        validate_binding_name(dline, &u, "derived grain name")?;
                         (digits, u)
                     }
                     _ => {
@@ -1054,7 +1097,7 @@ impl Parser {
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
             let iline = self.line();
             if self.consume_word("kind") {
-                let names = self.parse_comma_idents("kind name")?;
+                let names = self.parse_comma_binding_names("kind name")?;
                 self.expect_stmt_end()?;
                 items.push(SpaceItem::Kinds { line: iline, names });
             } else if self.consume_word("symbols") {
@@ -1227,6 +1270,18 @@ impl Parser {
         Ok(vars)
     }
 
+    fn parse_comma_binding_names(&mut self, what: &str) -> LangResult<Vec<String>> {
+        let mut out = Vec::new();
+        loop {
+            out.push(self.expect_binding_name(what)?);
+            if !matches!(self.peek().kind, TokenKind::Comma) {
+                break;
+            }
+            self.advance();
+        }
+        Ok(out)
+    }
+
     fn parse_comma_idents(&mut self, what: &str) -> LangResult<Vec<String>> {
         let mut out = Vec::new();
         loop {
@@ -1245,12 +1300,7 @@ impl Parser {
             let tok = self.advance();
             let name = match tok.kind {
                 TokenKind::Word(w) => {
-                    if is_reserved_word(&w) || w == "contradiction" {
-                        return Err(LangError::at(
-                            tok.line,
-                            format!("Cannot use reserved keyword \"{w}\" as symbol name."),
-                        ));
-                    }
+                    validate_binding_name(tok.line, &w, "symbol name")?;
                     w
                 }
                 TokenKind::Int(w) => w,
@@ -1281,13 +1331,10 @@ impl Parser {
         let tok = self.advance();
         match notation {
             Notation::Call => match tok.kind {
-                TokenKind::Word(w) if w != "contradiction" && w != "if" => Ok(w),
-                TokenKind::Word(w) => Err(LangError::at(
-                    tok.line,
-                    format!(
-                        "Cannot name a call operation \"{w}\" because \"{w}\" is reserved in claims."
-                    ),
-                )),
+                TokenKind::Word(w) => {
+                    validate_binding_name(tok.line, &w, "call operation name")?;
+                    Ok(w)
+                }
                 other => Err(LangError::at(
                     tok.line,
                     format!(
@@ -1298,13 +1345,10 @@ impl Parser {
             Notation::Prefix => match tok.kind {
                 TokenKind::Minus => Ok("-".into()),
                 TokenKind::SymOp(w) => Ok(w),
-                TokenKind::Word(w) if w != "contradiction" && w != "if" => Ok(w),
-                TokenKind::Word(w) => Err(LangError::at(
-                    tok.line,
-                    format!(
-                        "Cannot name a prefix operation \"{w}\" because \"{w}\" is reserved in claims."
-                    ),
-                )),
+                TokenKind::Word(w) => {
+                    validate_binding_name(tok.line, &w, "prefix operation name")?;
+                    Ok(w)
+                }
                 other => Err(LangError::at(
                     tok.line,
                     format!(
@@ -1318,13 +1362,10 @@ impl Parser {
                 TokenKind::Star => Ok("*".into()),
                 TokenKind::Slash => Ok("/".into()),
                 TokenKind::SymOp(w) => Ok(w),
-                TokenKind::Word(w) if !is_reserved_infix_word(&w) => Ok(w),
-                TokenKind::Word(w) => Err(LangError::at(
-                    tok.line,
-                    format!(
-                        "Cannot use \"{w}\" as an infix operation name because \"{w}\" separates proof or space clauses."
-                    ),
-                )),
+                TokenKind::Word(w) => {
+                    validate_infix_word_name(tok.line, &w)?;
+                    Ok(w)
+                }
                 other => Err(LangError::at(
                     tok.line,
                     format!("Expected an infix operation name or symbol, but found {other}."),

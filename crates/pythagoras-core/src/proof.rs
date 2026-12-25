@@ -193,15 +193,15 @@ pub enum Step {
         steps: Vec<Step>,
     },
     /// An external verified premise supplied by a higher-layer checker (such as a
-    /// concrete Layer 1 arithmetic calculation). Layer 0 type-checks the ground claim
-    /// against the active [`Space`] and records its `id` inside [`VerifiedProof`].
+    /// concrete Layer 1 arithmetic calculation). Accepted only through
+    /// [`verify_proof_with_external`]; pure [`verify_proof`] rejects external premises.
+    /// Layer 0 type-checks the ground claim against the active [`Space`] and records
+    /// its `id` inside [`VerifiedProof`].
     External {
         /// Unique caller-assigned identifier for this external premise within the proof.
         id: usize,
         /// The ground claim (`Equal` or `Distinct`) verified by the external checker.
         claim: Claim,
-        /// Short plain-English origin label (for example `"by arithmetic"`).
-        label: String,
     },
 }
 
@@ -762,8 +762,27 @@ fn check_tree_structure(
     })
 }
 
-/// Mechanically verify a finite [`ProofScript`] inside `space`.
+/// Mechanically verify a pure Layer 0 [`ProofScript`] inside `space` using only
+/// the space's declared laws and basic logical steps (rejecting any [`Step::External`],
+/// including inside contradiction subproofs).
 pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedProof> {
+    let verified = verify_proof_with_external(space, script)?;
+    if !verified.external_premises().is_empty() {
+        return Err(CoreError::new(
+            ErrorCategory::InvalidProof,
+            "Pure `verify_proof` does not accept external premises; use `verify_proof_with_external` to verify proofs that rely on external premises.",
+        ));
+    }
+    Ok(verified)
+}
+
+/// Mechanically verify a finite [`ProofScript`] inside `space`, allowing explicitly
+/// supplied [`Step::External`] ground premises and recording every premise `(id, fact)`
+/// on the returned [`VerifiedProof`].
+pub fn verify_proof_with_external(
+    space: &Space,
+    script: &ProofScript,
+) -> CoreResult<VerifiedProof> {
     for (vname, vkind) in &script.vars {
         if vname.trim().is_empty() || vname.chars().any(char::is_control) {
             return Err(CoreError::new(
@@ -1286,7 +1305,7 @@ fn verify_steps(
                     ),
                 )
             }
-            Step::External { id, claim, label } => {
+            Step::External { id, claim } => {
                 if external_premises
                     .iter()
                     .any(|(existing_id, _)| existing_id == id)
@@ -1336,13 +1355,7 @@ fn verify_steps(
                 };
                 external_premises.push((*id, fact.clone()));
                 external_premise_id = Some(*id);
-                let clean_label = sanitize_header(label.trim());
-                let reason = if clean_label.is_empty() {
-                    format!("by external premise #{id}")
-                } else {
-                    clean_label
-                };
-                (fact, reason)
+                (fact, format!("external premise #{id}"))
             }
         };
 
