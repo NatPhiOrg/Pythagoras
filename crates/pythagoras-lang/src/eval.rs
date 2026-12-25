@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use pythagoras_arith::{
-    grained_arithmetic_space, measure, repeat, AlgebraicExt, Amount, Count, Difference, Direction,
-    GrainTable, Measurement, Ratio, SignedCount, Unit,
+    measure, repeat, AlgebraicExt, Amount, Count, Difference, Direction, GrainTable, Measurement,
+    Ratio, SignedCount, Unit,
 };
 use pythagoras_core::{
     verify_proof, Claim, Expression, Fact, ProofScript, Space, Step, VerifiedProof, VerifiedStep,
@@ -20,6 +20,7 @@ use crate::ast::{
     format_unit_factors, ArithExpr, CondExpr, GrainDecl, NumberedStep, Program, ProofClaim,
     ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceExpr, SpaceItem, StepRef, Stmt,
 };
+use crate::builtin_spaces::grained_arithmetic_space;
 use crate::error::{LangError, LangResult};
 use crate::parser::{parse, parse_repl_input, ReplInput};
 
@@ -95,13 +96,21 @@ impl fmt::Display for Value {
 /// cited in the `.ptg` `Conclusion:` clause.
 #[derive(Debug, Clone)]
 pub struct CheckedProof {
-    /// The underlying sealed Layer 0 proof record.
-    pub proof: VerifiedProof,
-    /// Exact 1-based step numbers cited in `Conclusion:`.
-    pub cited_steps: Vec<usize>,
+    proof: VerifiedProof,
+    cited_steps: Vec<usize>,
 }
 
 impl CheckedProof {
+    /// Returns the underlying sealed Layer 0 proof record.
+    pub fn proof(&self) -> &VerifiedProof {
+        &self.proof
+    }
+
+    /// Returns the exact 1-based step numbers cited in `Conclusion:`.
+    pub fn cited_steps(&self) -> &[usize] {
+        &self.cited_steps
+    }
+
     /// Returns the exact verified fact(s) cited in the `.ptg` `Conclusion:` clause.
     pub fn cited_facts(&self) -> Vec<&Fact> {
         self.cited_steps
@@ -201,6 +210,7 @@ impl Session {
             ReplInput::Expr(expr) => {
                 let (_, note) = self.env.eval_arith_traced(&expr)?;
                 self.env.has_run_arith = true;
+                collect_expr_grains(&expr, &mut self.env.used_grains);
                 Ok(match note {
                     StmtNote::None => Vec::new(),
                     StmtNote::Inline(line) => vec![line],
@@ -253,6 +263,7 @@ struct Env {
     interactive: bool,
     grain_table: Option<GrainTable>,
     has_run_arith: bool,
+    used_grains: BTreeSet<String>,
     globals: BTreeMap<String, Value>,
     extensions: BTreeMap<String, SignedCount>,
     locals: Vec<BTreeMap<String, Value>>,
@@ -275,6 +286,7 @@ impl Env {
             interactive,
             grain_table: None,
             has_run_arith: false,
+            used_grains: BTreeSet::new(),
             globals: BTreeMap::new(),
             extensions: BTreeMap::new(),
             locals: Vec::new(),
@@ -393,6 +405,7 @@ impl Env {
                 }
                 let (val, note) = self.eval_arith_traced(expr)?;
                 self.has_run_arith = true;
+                collect_expr_grains(expr, &mut self.used_grains);
                 self.globals.insert(name.clone(), val);
                 Ok(note)
             }
@@ -411,6 +424,10 @@ impl Env {
                 }
                 self.validate_fn_def(*line, name, params, locals, body)?;
                 self.has_run_arith = true;
+                for (_, _, lexpr) in locals {
+                    collect_expr_grains(lexpr, &mut self.used_grains);
+                }
+                collect_expr_grains(body, &mut self.used_grains);
                 self.functions.insert(
                     name.clone(),
                     FnDef {
@@ -434,6 +451,14 @@ impl Env {
                         format!("Symbol \"{symbol}\" is already defined."),
                     ));
                 }
+                if !self.interactive && self.used_grains.contains(symbol) {
+                    return Err(LangError::at(
+                        *line,
+                        format!(
+                            "Cannot define algebraic extension \"{symbol}\" because \"{symbol}\" was already used as a grain earlier in this file."
+                        ),
+                    ));
+                }
                 if let Some(table) = &self.grain_table {
                     if let Ok(u) = Unit::of(symbol) {
                         if table.resolve_unit(&u).is_ok() {
@@ -450,6 +475,7 @@ impl Env {
                     SignedCount::parse(square_law).map_err(|e| LangError::at(*line, e.message))?;
                 let ext = AlgebraicExt::generator(symbol, k.clone())
                     .map_err(|e| LangError::at(*line, e.message))?;
+                self.has_run_arith = true;
                 self.extensions.insert(symbol.clone(), k);
                 self.globals.insert(symbol.clone(), Value::Extension(ext));
                 Ok(StmtNote::None)
@@ -457,6 +483,7 @@ impl Env {
             Stmt::Show { expr, .. } => {
                 let val = self.eval_arith(expr)?;
                 self.has_run_arith = true;
+                collect_expr_grains(expr, &mut self.used_grains);
                 let text = val.to_string();
                 self.outputs.push(text.clone());
                 Ok(StmtNote::Inline(format!("prints: {text}")))
@@ -464,6 +491,7 @@ impl Env {
             Stmt::Check { line, check } => {
                 let note = self.exec_check(*line, check)?;
                 self.has_run_arith = true;
+                collect_cond_grains(check, &mut self.used_grains);
                 Ok(note)
             }
             Stmt::Space(decl) => {
@@ -1016,288 +1044,40 @@ impl Env {
         };
         self.tick_step(step_line)?;
         match expr {
-            ArithExpr::Int { line, digits } => {
-                let c = Count::parse(digits).map_err(|e| LangError::at(*line, e.message))?;
-                Ok(Value::Amount(Amount::bare(c)))
-            }
+            ArithExpr::Int { line, digits } => eval_int(*line, digits),
             ArithExpr::Grained {
                 line,
                 digits,
                 factors,
+            } => self.eval_grained(*line, digits, factors),
+            ArithExpr::Var { line, name } => self.eval_var(*line, name),
+            ArithExpr::Pos { inner, .. }
+            | ArithExpr::Neg { inner, .. }
+            | ArithExpr::Simplify { inner, .. }
+            | ArithExpr::Direction { inner, .. }
+            | ArithExpr::PropOf { inner, .. } => {
+                let v = self.eval_arith(inner)?;
+                apply_unary(expr, v)
+            }
+            ArithExpr::Add { left, right, .. }
+            | ArithExpr::Sub { left, right, .. }
+            | ArithExpr::Mul { left, right, .. }
+            | ArithExpr::Div { left, right, .. }
+            | ArithExpr::Apply {
+                change: left,
+                target: right,
+                ..
+            }
+            | ArithExpr::Cancel {
+                factor: left,
+                ratio: right,
+                ..
             } => {
-                for (name, _) in factors {
-                    if let Some(law) = self.extensions.get(name) {
-                        return Err(LangError::at(
-                            *line,
-                            format!(
-                                "\"{name}\" is an algebraic extension ({name}^2 = {law}), not a physical grain. Write `{digits} * {name}` instead of `{digits}{}`.",
-                                format_unit_factors(factors),
-                            ),
-                        ));
-                    }
-                }
-                let count = Count::parse(digits).map_err(|e| LangError::at(*line, e.message))?;
-                let mut unit = Unit::bare();
-                for (name, exp) in factors {
-                    let single = Unit::of(name)
-                        .and_then(|u| u.pow(*exp))
-                        .map_err(|e| LangError::at(*line, e.message))?;
-                    unit = unit
-                        .pair(&single)
-                        .map_err(|e| LangError::at(*line, e.message))?;
-                }
-                if let Some(table) = &self.grain_table {
-                    let (base_unit, scale) = table
-                        .resolve_unit(&unit)
-                        .map_err(|e| LangError::at(*line, e.message))?;
-                    Ok(Value::Amount(Amount::of(count.mul(&scale), base_unit)))
-                } else {
-                    Ok(Value::Amount(Amount::of(count, unit)))
-                }
-            }
-            ArithExpr::Var { line, name } => self.lookup_var(name).cloned().ok_or_else(|| {
-                LangError::at(*line, format!("Variable \"{name}\" is not defined."))
-            }),
-            ArithExpr::Pos { line, inner } => match self.eval_arith(inner)? {
-                Value::Amount(a) => Ok(Value::Difference(Difference::from(&a))),
-                Value::Difference(d) => Ok(Value::Difference(d)),
-                Value::Ratio(r) => Ok(Value::Ratio(r)),
-                Value::Extension(e) => Ok(Value::Extension(e)),
-                other => Err(LangError::at(
-                    *line,
-                    format!("Cannot apply unary '+' to ({other})."),
-                )),
-            },
-            ArithExpr::Neg { line, inner } => match self.eval_arith(inner)? {
-                Value::Amount(a) => Ok(Value::Difference(Difference::from(&a).negate())),
-                Value::Difference(d) => Ok(Value::Difference(d.negate())),
-                Value::Ratio(r) => Ok(Value::Ratio(r.negate())),
-                Value::Extension(e) => Ok(Value::Extension(e.negate())),
-                other => Err(LangError::at(*line, format!("Cannot negate ({other})."))),
-            },
-            ArithExpr::Add { line, left, right } => {
                 let l = self.eval_arith(left)?;
                 let r = self.eval_arith(right)?;
-                apply_add(*line, l, r)
+                apply_binary(expr, l, r)
             }
-            ArithExpr::Sub { line, left, right } => {
-                let l = self.eval_arith(left)?;
-                let r = self.eval_arith(right)?;
-                apply_sub(*line, l, r)
-            }
-            ArithExpr::Mul { line, left, right } => {
-                let l = self.eval_arith(left)?;
-                let r = self.eval_arith(right)?;
-                match (l, r) {
-                    (Value::Amount(a), Value::Amount(b)) => Ok(Value::Amount(
-                        a.pair(&b).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Difference(d1), Value::Difference(d2)) => Ok(Value::Difference(
-                        d1.pair(&d2).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Amount(a), Value::Difference(d)) => {
-                        if let Some(c) = as_bare_count(&a) {
-                            Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
-                        } else {
-                            Err(LangError::at(
-                                *line,
-                                format!(
-                                    "Cannot multiply non-negative amount ({a}) by signed difference ({d}); write `(+{a}) * ({d})` for a signed difference."
-                                ),
-                            ))
-                        }
-                    }
-                    (Value::Difference(d), Value::Amount(a)) => {
-                        if let Some(c) = as_bare_count(&a) {
-                            Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
-                        } else {
-                            Err(LangError::at(
-                                *line,
-                                format!(
-                                    "Cannot multiply signed difference ({d}) by non-negative amount ({a}); write `({d}) * (+{a})` for a signed difference."
-                                ),
-                            ))
-                        }
-                    }
-                    (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(
-                        a.mul(&b).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Ratio(r), Value::Amount(a)) | (Value::Amount(a), Value::Ratio(r)) => {
-                        let rhs = diff_to_unit_ratio(&Difference::from(&a), *line)?;
-                        Ok(Value::Ratio(
-                            r.mul(&rhs).map_err(|e| LangError::at(*line, e.message))?,
-                        ))
-                    }
-                    (Value::Ratio(r), Value::Difference(d))
-                    | (Value::Difference(d), Value::Ratio(r)) => {
-                        let rhs = diff_to_unit_ratio(&d, *line)?;
-                        Ok(Value::Ratio(
-                            r.mul(&rhs).map_err(|e| LangError::at(*line, e.message))?,
-                        ))
-                    }
-                    (Value::Extension(a), Value::Extension(b)) => Ok(Value::Extension(
-                        a.mul(&b).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Extension(e), other) | (other, Value::Extension(e)) => {
-                        let lifted = lift_scalar_to_ext(&e, &other, *line)?;
-                        Ok(Value::Extension(
-                            e.mul(&lifted)
-                                .map_err(|e| LangError::at(*line, e.message))?,
-                        ))
-                    }
-                    (a, b) => Err(LangError::at(
-                        *line,
-                        format!("Cannot multiply ({a}) and ({b})."),
-                    )),
-                }
-            }
-            ArithExpr::Div { line, left, right } => {
-                let l = self.eval_arith(left)?;
-                let r = self.eval_arith(right)?;
-                match (l, r) {
-                    (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(
-                        a.divide(&b).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Ratio(a), Value::Amount(b)) => {
-                        let rhs = diff_to_unit_ratio(&Difference::from(&b), *line)?;
-                        Ok(Value::Ratio(
-                            a.divide(&rhs)
-                                .map_err(|e| LangError::at(*line, e.message))?,
-                        ))
-                    }
-                    (Value::Ratio(a), Value::Difference(d)) => {
-                        let rhs = diff_to_unit_ratio(&d, *line)?;
-                        Ok(Value::Ratio(
-                            a.divide(&rhs)
-                                .map_err(|e| LangError::at(*line, e.message))?,
-                        ))
-                    }
-                    (Value::Amount(a), Value::Ratio(b)) => {
-                        let lhs = diff_to_unit_ratio(&Difference::from(&a), *line)?;
-                        Ok(Value::Ratio(
-                            lhs.divide(&b)
-                                .map_err(|e| LangError::at(*line, e.message))?,
-                        ))
-                    }
-                    (Value::Difference(d), Value::Ratio(b)) => {
-                        let lhs = diff_to_unit_ratio(&d, *line)?;
-                        Ok(Value::Ratio(
-                            lhs.divide(&b)
-                                .map_err(|e| LangError::at(*line, e.message))?,
-                        ))
-                    }
-                    (Value::Amount(a), Value::Amount(b)) => Ok(Value::Ratio(
-                        Ratio::between(a, b).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Difference(d), Value::Amount(b)) => Ok(Value::Ratio(
-                        Ratio::between(d, b).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Amount(a), Value::Difference(d)) => Ok(Value::Ratio(
-                        Ratio::between(a, d).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Difference(d1), Value::Difference(d2)) => Ok(Value::Ratio(
-                        Ratio::between(d1, d2).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Extension(a), Value::Extension(b)) => Ok(Value::Extension(
-                        a.divide(&b).map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (Value::Extension(a), other) => {
-                        let b = lift_scalar_to_ext(&a, &other, *line)?;
-                        Ok(Value::Extension(
-                            a.divide(&b).map_err(|e| LangError::at(*line, e.message))?,
-                        ))
-                    }
-                    (other, Value::Extension(b)) => {
-                        let a = lift_scalar_to_ext(&b, &other, *line)?;
-                        Ok(Value::Extension(
-                            a.divide(&b).map_err(|e| LangError::at(*line, e.message))?,
-                        ))
-                    }
-                    (a, b) => Err(LangError::at(
-                        *line,
-                        format!("Cannot form ratio ({a}) / ({b})."),
-                    )),
-                }
-            }
-            ArithExpr::Measure { line, total, step } => {
-                let t = self.eval_arith(total)?;
-                let s = self.eval_arith(step)?;
-                let Value::Amount(step_amt) = s else {
-                    return Err(LangError::at(
-                        *line,
-                        format!("Measuring step must be a positive amount, but got ({s})."),
-                    ));
-                };
-                let m = match t {
-                    Value::Amount(a) => measure(a, &step_amt),
-                    Value::Difference(d) => measure(d, &step_amt),
-                    other => {
-                        return Err(LangError::at(
-                            *line,
-                            format!("Cannot measure ({other}); expected an amount or difference."),
-                        ));
-                    }
-                }
-                .map_err(|e| LangError::at(*line, e.message))?;
-                Ok(Value::Measurement(m))
-            }
-            ArithExpr::Simplify { line, inner } => match self.eval_arith(inner)? {
-                Value::Ratio(r) => Ok(Value::Ratio(r.simplify().0)),
-                other => Err(LangError::at(
-                    *line,
-                    format!("`simplify` expects a ratio, but got ({other})."),
-                )),
-            },
-            ArithExpr::Direction { line, inner } => match self.eval_arith(inner)? {
-                Value::Difference(d) => Ok(Value::Direction(d.direction())),
-                Value::Ratio(r) => Ok(Value::Direction(Some(r.direction()))),
-                other => Err(LangError::at(
-                    *line,
-                    format!("`direction` expects a difference or ratio, but got ({other})."),
-                )),
-            },
-            ArithExpr::Apply {
-                line,
-                change,
-                target,
-            } => {
-                let c = self.eval_arith(change)?;
-                let t = self.eval_arith(target)?;
-                match (c, t) {
-                    (Value::Difference(diff), Value::Amount(amt)) => Ok(Value::Amount(
-                        amt.apply(&diff)
-                            .map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (c, t) => Err(LangError::at(
-                        *line,
-                        format!(
-                            "`apply` expects a difference and an amount, but got ({c}) and ({t})."
-                        ),
-                    )),
-                }
-            }
-            ArithExpr::Cancel {
-                line,
-                factor,
-                ratio,
-            } => {
-                let f_val = self.eval_arith(factor)?;
-                let r_val = self.eval_arith(ratio)?;
-                match (f_val, r_val) {
-                    (Value::Amount(amt), Value::Ratio(r)) => Ok(Value::Ratio(
-                        r.cancel(&amt)
-                            .map_err(|e| LangError::at(*line, e.message))?,
-                    )),
-                    (f, r) => Err(LangError::at(
-                        *line,
-                        format!(
-                            "`cancel` expects a positive amount and a ratio, but got {} ({f}) and {} ({r}).",
-                            f.kind_name(),
-                            r.kind_name(),
-                        ),
-                    )),
-                }
-            }
+            ArithExpr::Measure { line, total, step } => self.eval_measure(*line, total, step),
             ArithExpr::Repeat {
                 line,
                 times,
@@ -1310,144 +1090,21 @@ impl Env {
                 cond,
                 then_branch,
                 else_branch,
-            } => {
-                let (holds, _) = self.eval_cond_detailed(*line, cond)?;
-                if holds {
-                    self.eval_arith(then_branch)
-                } else {
-                    self.eval_arith(else_branch)
-                }
-            }
+            } => self.eval_if(*line, cond, then_branch, else_branch),
             ArithExpr::Call { line, name, args } => self.eval_call(*line, name, args),
-            ArithExpr::List { items, .. } => {
-                let mut evaluated = Vec::with_capacity(items.len());
-                for item in items {
-                    evaluated.push(self.eval_arith(item)?);
-                }
-                Ok(Value::List(Rc::new(evaluated)))
-            }
+            ArithExpr::List { items, .. } => self.eval_list(items),
             ArithExpr::Index {
                 line,
                 target,
                 index,
-            } => {
-                let list_val = self.eval_arith(target)?;
-                let idx_val = self.eval_arith(index)?;
-                let Value::List(items) = list_val else {
-                    return Err(LangError::at(
-                        *line,
-                        format!("Cannot index into ({list_val}); expected a list `[ ... ]`."),
-                    ));
-                };
-                let Value::Amount(idx_amt) = idx_val else {
-                    return Err(LangError::at(
-                        *line,
-                        format!("List offset must be a non-negative bare whole number, but got ({idx_val})."),
-                    ));
-                };
-                let Some(idx_count) = as_bare_count(&idx_amt) else {
-                    return Err(LangError::at(
-                        *line,
-                        format!("List offset must be a bare whole number, not ({idx_amt})."),
-                    ));
-                };
-                let Some(idx_usize) = idx_count.to_usize() else {
-                    return Err(LangError::at(
-                        *line,
-                        format!(
-                            "List offset ({idx_count}) is out of range for list of length {}.",
-                            items.len()
-                        ),
-                    ));
-                };
-                items.get(idx_usize).cloned().ok_or_else(|| {
-                    if items.is_empty() {
-                        LangError::at(*line, format!("Offset {idx_usize} is out of bounds for an empty list []."))
-                    } else {
-                        LangError::at(
-                            *line,
-                            format!(
-                                "Offset {idx_usize} is out of bounds for list of length {} (valid offsets: 0..{}).",
-                                items.len(),
-                                items.len().saturating_sub(1),
-                            ),
-                        )
-                    }
-                })
-            }
-            ArithExpr::Range { line, start, end } => {
-                let s_val = self.eval_arith(start)?;
-                let e_val = self.eval_arith(end)?;
-                let (Value::Amount(s_amt), Value::Amount(e_amt)) = (&s_val, &e_val) else {
-                    return Err(LangError::at(
-                        *line,
-                        format!("Range `a to b` expects bare whole numbers, but got ({s_val}) and ({e_val})."),
-                    ));
-                };
-                let (Some(s_c), Some(e_c)) = (as_bare_count(s_amt), as_bare_count(e_amt)) else {
-                    return Err(LangError::at(
-                        *line,
-                        format!("Range `a to b` expects bare whole numbers without units, not ({s_amt}) and ({e_amt})."),
-                    ));
-                };
-                if s_c > e_c {
-                    return Ok(Value::List(Rc::new(Vec::new())));
-                }
-                let span = e_c
-                    .checked_sub(&s_c)
-                    .unwrap_or_else(Count::zero)
-                    .add(&Count::one());
-                if span > Count::from(MAX_LIST_LEN) {
-                    return Err(LangError::at(
-                        *line,
-                        format!("Range length ({span}) exceeds the safety limit of {MAX_LIST_LEN} items."),
-                    ));
-                }
-                let mut out = Vec::new();
-                let mut cur = s_c;
-                let one = Count::one();
-                while cur <= e_c {
-                    out.push(Value::Amount(Amount::bare(cur.clone())));
-                    cur = cur.add(&one);
-                }
-                Ok(Value::List(Rc::new(out)))
-            }
-            ArithExpr::PropOf { line, prop, inner } => {
-                let val = self.eval_arith(inner)?;
-                eval_prop_of(*line, prop, val)
-            }
+            } => self.eval_index(*line, target, index),
+            ArithExpr::Range { line, start, end } => self.eval_range(*line, start, end),
             ArithExpr::Map {
                 line,
                 list,
                 var,
                 body,
-            } => {
-                let list_val = self.eval_arith(list)?;
-                let Value::List(items) = list_val else {
-                    return Err(LangError::at(
-                        *line,
-                        format!("`map` expects a list `[ ... ]`, but got ({list_val})."),
-                    ));
-                };
-                self.push_loop_frame();
-                let mut out = Vec::with_capacity(items.len());
-                let mut err_opt: Option<LangError> = None;
-                for item in items.iter() {
-                    self.set_local(var, item.clone());
-                    match self.eval_arith(body) {
-                        Ok(v) => out.push(v),
-                        Err(e) => {
-                            err_opt = Some(e);
-                            break;
-                        }
-                    }
-                }
-                self.locals.pop();
-                if let Some(e) = err_opt {
-                    return Err(e);
-                }
-                Ok(Value::List(Rc::new(out)))
-            }
+            } => self.eval_map(*line, list, var, body),
             ArithExpr::Zip {
                 line,
                 left,
@@ -1455,43 +1112,279 @@ impl Env {
                 left_var,
                 right_var,
                 body,
-            } => {
-                let l_val = self.eval_arith(left)?;
-                let r_val = self.eval_arith(right)?;
-                let (Value::List(l_items), Value::List(r_items)) = (l_val, r_val) else {
-                    return Err(LangError::at(*line, "`zip` expects two lists `[ ... ]`."));
-                };
-                if l_items.len() != r_items.len() {
-                    return Err(LangError::at(
-                        *line,
-                        format!(
-                            "Cannot `zip` lists of different lengths ({} and {}).",
-                            l_items.len(),
-                            r_items.len(),
-                        ),
-                    ));
-                }
-                self.push_loop_frame();
-                let mut out = Vec::with_capacity(l_items.len());
-                let mut err_opt: Option<LangError> = None;
-                for (li, ri) in l_items.iter().zip(r_items.iter()) {
-                    self.set_local(left_var, li.clone());
-                    self.set_local(right_var, ri.clone());
-                    match self.eval_arith(body) {
-                        Ok(v) => out.push(v),
-                        Err(e) => {
-                            err_opt = Some(e);
-                            break;
-                        }
-                    }
-                }
-                self.locals.pop();
-                if let Some(e) = err_opt {
-                    return Err(e);
-                }
-                Ok(Value::List(Rc::new(out)))
+            } => self.eval_zip(*line, left, right, left_var, right_var, body),
+        }
+    }
+
+    fn eval_grained(
+        &self,
+        line: usize,
+        digits: &str,
+        factors: &[(String, u32)],
+    ) -> LangResult<Value> {
+        for (name, _) in factors {
+            if let Some(law) = self.extensions.get(name) {
+                return Err(LangError::at(
+                    line,
+                    format!(
+                        "\"{name}\" is an algebraic extension ({name}^2 = {law}), not a physical grain. Write `{digits} * {name}` instead of `{digits}{}`.",
+                        format_unit_factors(factors),
+                    ),
+                ));
             }
         }
+        let count = Count::parse(digits).map_err(|e| LangError::at(line, e.message))?;
+        let mut unit = Unit::bare();
+        for (name, exp) in factors {
+            let single = Unit::of(name)
+                .and_then(|u| u.pow(*exp))
+                .map_err(|e| LangError::at(line, e.message))?;
+            unit = unit
+                .pair(&single)
+                .map_err(|e| LangError::at(line, e.message))?;
+        }
+        if let Some(table) = &self.grain_table {
+            let (base_unit, scale) = table
+                .resolve_unit(&unit)
+                .map_err(|e| LangError::at(line, e.message))?;
+            Ok(Value::Amount(Amount::of(count.mul(&scale), base_unit)))
+        } else {
+            Ok(Value::Amount(Amount::of(count, unit)))
+        }
+    }
+
+    fn eval_var(&self, line: usize, name: &str) -> LangResult<Value> {
+        self.lookup_var(name)
+            .cloned()
+            .ok_or_else(|| LangError::at(line, format!("Variable \"{name}\" is not defined.")))
+    }
+
+    fn eval_if(
+        &mut self,
+        line: usize,
+        cond: &CondExpr,
+        then_branch: &ArithExpr,
+        else_branch: &ArithExpr,
+    ) -> LangResult<Value> {
+        let (holds, _) = self.eval_cond_detailed(line, cond)?;
+        if holds {
+            self.eval_arith(then_branch)
+        } else {
+            self.eval_arith(else_branch)
+        }
+    }
+
+    fn eval_list(&mut self, items: &[ArithExpr]) -> LangResult<Value> {
+        let mut evaluated = Vec::with_capacity(items.len());
+        for item in items {
+            evaluated.push(self.eval_arith(item)?);
+        }
+        Ok(Value::List(Rc::new(evaluated)))
+    }
+
+    fn eval_measure(
+        &mut self,
+        line: usize,
+        total: &ArithExpr,
+        step: &ArithExpr,
+    ) -> LangResult<Value> {
+        let t = self.eval_arith(total)?;
+        let s = self.eval_arith(step)?;
+        let Value::Amount(step_amt) = s else {
+            return Err(LangError::at(
+                line,
+                format!("Measuring step must be a positive amount, but got ({s})."),
+            ));
+        };
+        let m = match t {
+            Value::Amount(a) => measure(a, &step_amt),
+            Value::Difference(d) => measure(d, &step_amt),
+            other => {
+                return Err(LangError::at(
+                    line,
+                    format!("Cannot measure ({other}); expected an amount or difference."),
+                ));
+            }
+        }
+        .map_err(|e| LangError::at(line, e.message))?;
+        Ok(Value::Measurement(m))
+    }
+
+    fn eval_index(
+        &mut self,
+        line: usize,
+        target: &ArithExpr,
+        index: &ArithExpr,
+    ) -> LangResult<Value> {
+        let list_val = self.eval_arith(target)?;
+        let idx_val = self.eval_arith(index)?;
+        let Value::List(items) = list_val else {
+            return Err(LangError::at(
+                line,
+                format!("Cannot index into ({list_val}); expected a list `[ ... ]`."),
+            ));
+        };
+        let Value::Amount(idx_amt) = idx_val else {
+            return Err(LangError::at(
+                line,
+                format!(
+                    "List offset must be a non-negative bare whole number, but got ({idx_val})."
+                ),
+            ));
+        };
+        let Some(idx_count) = as_bare_count(&idx_amt) else {
+            return Err(LangError::at(
+                line,
+                format!("List offset must be a bare whole number, not ({idx_amt})."),
+            ));
+        };
+        let Some(idx_usize) = idx_count.to_usize() else {
+            return Err(LangError::at(
+                line,
+                format!(
+                    "List offset ({idx_count}) is out of range for list of length {}.",
+                    items.len()
+                ),
+            ));
+        };
+        items.get(idx_usize).cloned().ok_or_else(|| {
+            if items.is_empty() {
+                LangError::at(
+                    line,
+                    format!("Offset {idx_usize} is out of bounds for an empty list []."),
+                )
+            } else {
+                LangError::at(
+                    line,
+                    format!(
+                        "Offset {idx_usize} is out of bounds for list of length {} (valid offsets: 0..{}).",
+                        items.len(),
+                        items.len().saturating_sub(1),
+                    ),
+                )
+            }
+        })
+    }
+
+    fn eval_range(&mut self, line: usize, start: &ArithExpr, end: &ArithExpr) -> LangResult<Value> {
+        let s_val = self.eval_arith(start)?;
+        let e_val = self.eval_arith(end)?;
+        let (Value::Amount(s_amt), Value::Amount(e_amt)) = (&s_val, &e_val) else {
+            return Err(LangError::at(
+                line,
+                format!(
+                    "Range `a to b` expects bare whole numbers, but got ({s_val}) and ({e_val})."
+                ),
+            ));
+        };
+        let (Some(s_c), Some(e_c)) = (as_bare_count(s_amt), as_bare_count(e_amt)) else {
+            return Err(LangError::at(
+                line,
+                format!(
+                    "Range `a to b` expects bare whole numbers without units, not ({s_amt}) and ({e_amt})."
+                ),
+            ));
+        };
+        if s_c > e_c {
+            return Ok(Value::List(Rc::new(Vec::new())));
+        }
+        let span = e_c
+            .checked_sub(&s_c)
+            .unwrap_or_else(Count::zero)
+            .add(&Count::one());
+        if span > Count::from(MAX_LIST_LEN) {
+            return Err(LangError::at(
+                line,
+                format!("Range length ({span}) exceeds the safety limit of {MAX_LIST_LEN} items."),
+            ));
+        }
+        let mut out = Vec::new();
+        let mut cur = s_c;
+        let one = Count::one();
+        while cur <= e_c {
+            out.push(Value::Amount(Amount::bare(cur.clone())));
+            cur = cur.add(&one);
+        }
+        Ok(Value::List(Rc::new(out)))
+    }
+
+    fn eval_map(
+        &mut self,
+        line: usize,
+        list: &ArithExpr,
+        var: &str,
+        body: &ArithExpr,
+    ) -> LangResult<Value> {
+        let list_val = self.eval_arith(list)?;
+        let Value::List(items) = list_val else {
+            return Err(LangError::at(
+                line,
+                format!("`map` expects a list `[ ... ]`, but got ({list_val})."),
+            ));
+        };
+        self.push_loop_frame();
+        let mut out = Vec::with_capacity(items.len());
+        let mut err_opt: Option<LangError> = None;
+        for item in items.iter() {
+            self.set_local(var, item.clone());
+            match self.eval_arith(body) {
+                Ok(v) => out.push(v),
+                Err(e) => {
+                    err_opt = Some(e);
+                    break;
+                }
+            }
+        }
+        self.locals.pop();
+        if let Some(e) = err_opt {
+            return Err(e);
+        }
+        Ok(Value::List(Rc::new(out)))
+    }
+
+    fn eval_zip(
+        &mut self,
+        line: usize,
+        left: &ArithExpr,
+        right: &ArithExpr,
+        left_var: &str,
+        right_var: &str,
+        body: &ArithExpr,
+    ) -> LangResult<Value> {
+        let l_val = self.eval_arith(left)?;
+        let r_val = self.eval_arith(right)?;
+        let (Value::List(l_items), Value::List(r_items)) = (l_val, r_val) else {
+            return Err(LangError::at(line, "`zip` expects two lists `[ ... ]`."));
+        };
+        if l_items.len() != r_items.len() {
+            return Err(LangError::at(
+                line,
+                format!(
+                    "Cannot `zip` lists of different lengths ({} and {}).",
+                    l_items.len(),
+                    r_items.len(),
+                ),
+            ));
+        }
+        self.push_loop_frame();
+        let mut out = Vec::with_capacity(l_items.len());
+        let mut err_opt: Option<LangError> = None;
+        for (li, ri) in l_items.iter().zip(r_items.iter()) {
+            self.set_local(left_var, li.clone());
+            self.set_local(right_var, ri.clone());
+            match self.eval_arith(body) {
+                Ok(v) => out.push(v),
+                Err(e) => {
+                    err_opt = Some(e);
+                    break;
+                }
+            }
+        }
+        self.locals.pop();
+        if let Some(e) = err_opt {
+            return Err(e);
+        }
+        Ok(Value::List(Rc::new(out)))
     }
 
     fn eval_call(&mut self, line: usize, name: &str, args: &[ArithExpr]) -> LangResult<Value> {
@@ -1719,6 +1612,78 @@ impl Env {
     }
 }
 
+fn eval_int(line: usize, digits: &str) -> LangResult<Value> {
+    let c = Count::parse(digits).map_err(|e| LangError::at(line, e.message))?;
+    Ok(Value::Amount(Amount::bare(c)))
+}
+
+fn apply_unary(expr: &ArithExpr, val: Value) -> LangResult<Value> {
+    match expr {
+        ArithExpr::Pos { line, .. } => apply_pos(*line, val),
+        ArithExpr::Neg { line, .. } => apply_neg(*line, val),
+        ArithExpr::Simplify { line, .. } => apply_simplify(*line, val),
+        ArithExpr::Direction { line, .. } => apply_direction(*line, val),
+        ArithExpr::PropOf { line, prop, .. } => eval_prop_of(*line, prop, val),
+        _ => Ok(val),
+    }
+}
+
+fn apply_binary(expr: &ArithExpr, left: Value, right: Value) -> LangResult<Value> {
+    match expr {
+        ArithExpr::Add { line, .. } => apply_add(*line, left, right),
+        ArithExpr::Sub { line, .. } => apply_sub(*line, left, right),
+        ArithExpr::Mul { line, .. } => apply_mul(*line, left, right),
+        ArithExpr::Div { line, .. } => apply_div(*line, left, right),
+        ArithExpr::Apply { line, .. } => apply_change(*line, left, right),
+        ArithExpr::Cancel { line, .. } => apply_cancel(*line, left, right),
+        _ => Ok(left),
+    }
+}
+
+fn apply_pos(line: usize, val: Value) -> LangResult<Value> {
+    match val {
+        Value::Amount(a) => Ok(Value::Difference(Difference::from(&a))),
+        Value::Difference(d) => Ok(Value::Difference(d)),
+        Value::Ratio(r) => Ok(Value::Ratio(r)),
+        Value::Extension(e) => Ok(Value::Extension(e)),
+        other => Err(LangError::at(
+            line,
+            format!("Cannot apply unary '+' to ({other})."),
+        )),
+    }
+}
+
+fn apply_neg(line: usize, val: Value) -> LangResult<Value> {
+    match val {
+        Value::Amount(a) => Ok(Value::Difference(Difference::from(&a).negate())),
+        Value::Difference(d) => Ok(Value::Difference(d.negate())),
+        Value::Ratio(r) => Ok(Value::Ratio(r.negate())),
+        Value::Extension(e) => Ok(Value::Extension(e.negate())),
+        other => Err(LangError::at(line, format!("Cannot negate ({other})."))),
+    }
+}
+
+fn apply_simplify(line: usize, val: Value) -> LangResult<Value> {
+    match val {
+        Value::Ratio(r) => Ok(Value::Ratio(r.simplify().0)),
+        other => Err(LangError::at(
+            line,
+            format!("`simplify` expects a ratio, but got ({other})."),
+        )),
+    }
+}
+
+fn apply_direction(line: usize, val: Value) -> LangResult<Value> {
+    match val {
+        Value::Difference(d) => Ok(Value::Direction(d.direction())),
+        Value::Ratio(r) => Ok(Value::Direction(Some(r.direction()))),
+        other => Err(LangError::at(
+            line,
+            format!("`direction` expects a difference or ratio, but got ({other})."),
+        )),
+    }
+}
+
 fn apply_add(line: usize, left: Value, right: Value) -> LangResult<Value> {
     match (left, right) {
         (Value::Amount(a), Value::Amount(b)) => Ok(Value::Amount(a.add(&b))),
@@ -1858,6 +1823,161 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
     }
 }
 
+fn apply_mul(line: usize, left: Value, right: Value) -> LangResult<Value> {
+    match (left, right) {
+        (Value::Amount(a), Value::Amount(b)) => Ok(Value::Amount(
+            a.pair(&b).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Difference(d1), Value::Difference(d2)) => Ok(Value::Difference(
+            d1.pair(&d2).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Amount(a), Value::Difference(d)) => {
+            if let Some(c) = as_bare_count(&a) {
+                Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
+            } else {
+                Err(LangError::at(
+                    line,
+                    format!(
+                        "Cannot multiply non-negative amount ({a}) by signed difference ({d}); write `(+{a}) * ({d})` for a signed difference."
+                    ),
+                ))
+            }
+        }
+        (Value::Difference(d), Value::Amount(a)) => {
+            if let Some(c) = as_bare_count(&a) {
+                Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
+            } else {
+                Err(LangError::at(
+                    line,
+                    format!(
+                        "Cannot multiply signed difference ({d}) by non-negative amount ({a}); write `({d}) * (+{a})` for a signed difference."
+                    ),
+                ))
+            }
+        }
+        (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(
+            a.mul(&b).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Ratio(r), Value::Amount(a)) | (Value::Amount(a), Value::Ratio(r)) => {
+            let rhs = diff_to_unit_ratio(&Difference::from(&a), line)?;
+            Ok(Value::Ratio(
+                r.mul(&rhs).map_err(|e| LangError::at(line, e.message))?,
+            ))
+        }
+        (Value::Ratio(r), Value::Difference(d)) | (Value::Difference(d), Value::Ratio(r)) => {
+            let rhs = diff_to_unit_ratio(&d, line)?;
+            Ok(Value::Ratio(
+                r.mul(&rhs).map_err(|e| LangError::at(line, e.message))?,
+            ))
+        }
+        (Value::Extension(a), Value::Extension(b)) => Ok(Value::Extension(
+            a.mul(&b).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Extension(e), other) | (other, Value::Extension(e)) => {
+            let lifted = lift_scalar_to_ext(&e, &other, line)?;
+            Ok(Value::Extension(
+                e.mul(&lifted).map_err(|e| LangError::at(line, e.message))?,
+            ))
+        }
+        (a, b) => Err(LangError::at(
+            line,
+            format!("Cannot multiply ({a}) and ({b})."),
+        )),
+    }
+}
+
+fn apply_div(line: usize, left: Value, right: Value) -> LangResult<Value> {
+    match (left, right) {
+        (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(
+            a.divide(&b).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Ratio(a), Value::Amount(b)) => {
+            let rhs = diff_to_unit_ratio(&Difference::from(&b), line)?;
+            Ok(Value::Ratio(
+                a.divide(&rhs).map_err(|e| LangError::at(line, e.message))?,
+            ))
+        }
+        (Value::Ratio(a), Value::Difference(d)) => {
+            let rhs = diff_to_unit_ratio(&d, line)?;
+            Ok(Value::Ratio(
+                a.divide(&rhs).map_err(|e| LangError::at(line, e.message))?,
+            ))
+        }
+        (Value::Amount(a), Value::Ratio(b)) => {
+            let lhs = diff_to_unit_ratio(&Difference::from(&a), line)?;
+            Ok(Value::Ratio(
+                lhs.divide(&b).map_err(|e| LangError::at(line, e.message))?,
+            ))
+        }
+        (Value::Difference(d), Value::Ratio(b)) => {
+            let lhs = diff_to_unit_ratio(&d, line)?;
+            Ok(Value::Ratio(
+                lhs.divide(&b).map_err(|e| LangError::at(line, e.message))?,
+            ))
+        }
+        (Value::Amount(a), Value::Amount(b)) => Ok(Value::Ratio(
+            Ratio::between(a, b).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Difference(d), Value::Amount(b)) => Ok(Value::Ratio(
+            Ratio::between(d, b).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Amount(a), Value::Difference(d)) => Ok(Value::Ratio(
+            Ratio::between(a, d).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Difference(d1), Value::Difference(d2)) => Ok(Value::Ratio(
+            Ratio::between(d1, d2).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Extension(a), Value::Extension(b)) => Ok(Value::Extension(
+            a.divide(&b).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (Value::Extension(a), other) => {
+            let b = lift_scalar_to_ext(&a, &other, line)?;
+            Ok(Value::Extension(
+                a.divide(&b).map_err(|e| LangError::at(line, e.message))?,
+            ))
+        }
+        (other, Value::Extension(b)) => {
+            let a = lift_scalar_to_ext(&b, &other, line)?;
+            Ok(Value::Extension(
+                a.divide(&b).map_err(|e| LangError::at(line, e.message))?,
+            ))
+        }
+        (a, b) => Err(LangError::at(
+            line,
+            format!("Cannot form ratio ({a}) / ({b})."),
+        )),
+    }
+}
+
+fn apply_change(line: usize, change: Value, target: Value) -> LangResult<Value> {
+    match (change, target) {
+        (Value::Difference(diff), Value::Amount(amt)) => Ok(Value::Amount(
+            amt.apply(&diff)
+                .map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (c, t) => Err(LangError::at(
+            line,
+            format!("`apply` expects a difference and an amount, but got ({c}) and ({t})."),
+        )),
+    }
+}
+
+fn apply_cancel(line: usize, factor: Value, ratio: Value) -> LangResult<Value> {
+    match (factor, ratio) {
+        (Value::Amount(amt), Value::Ratio(r)) => Ok(Value::Ratio(
+            r.cancel(&amt).map_err(|e| LangError::at(line, e.message))?,
+        )),
+        (f, r) => Err(LangError::at(
+            line,
+            format!(
+                "`cancel` expects a positive amount and a ratio, but got {} ({f}) and {} ({r}).",
+                f.kind_name(),
+                r.kind_name(),
+            ),
+        )),
+    }
+}
+
 fn scalar_value_to_bare_ratio(val: &Value) -> Option<Ratio> {
     match val {
         Value::Amount(a) => {
@@ -1985,44 +2105,46 @@ fn values_equal(line: usize, op: &str, left: &Value, right: &Value) -> LangResul
 fn compare_values(line: usize, left: &Value, right: &Value) -> LangResult<Ordering> {
     match (left, right) {
         (Value::Amount(a), Value::Amount(b)) => {
+            if !a.terms().keys().eq(b.terms().keys()) {
+                return Err(LangError::at(
+                    line,
+                    format!(
+                        "Cannot order amounts ({a}) and ({b}) because they have incompatible grains."
+                    ),
+                ));
+            }
             let diff = a.difference(b);
             match diff.direction() {
                 Some(Direction::Down) => Ok(Ordering::Less),
-                Some(Direction::Same) => {
-                    if a == b {
-                        Ok(Ordering::Equal)
-                    } else {
-                        Err(LangError::at(
-                            line,
-                            format!("Cannot order amounts ({a}) and ({b}) because they have incompatible grains."),
-                        ))
-                    }
-                }
+                Some(Direction::Same) => Ok(Ordering::Equal),
                 Some(Direction::Up) => Ok(Ordering::Greater),
                 None => Err(LangError::at(
                     line,
-                    format!("Cannot order amounts ({a}) and ({b}) because they have incompatible grains."),
+                    format!(
+                        "Cannot order amounts ({a}) and ({b}) because their grains move in opposing directions."
+                    ),
                 )),
             }
         }
         (Value::Difference(a), Value::Difference(b)) => {
+            if !a.terms().keys().eq(b.terms().keys()) {
+                return Err(LangError::at(
+                    line,
+                    format!(
+                        "Cannot order differences ({a}) and ({b}) because they have incompatible grains."
+                    ),
+                ));
+            }
             let diff = a.sub(b);
             match diff.direction() {
                 Some(Direction::Down) => Ok(Ordering::Less),
-                Some(Direction::Same) => {
-                    if a == b {
-                        Ok(Ordering::Equal)
-                    } else {
-                        Err(LangError::at(
-                            line,
-                            format!("Cannot order differences ({a}) and ({b}) because they have incompatible grains."),
-                        ))
-                    }
-                }
+                Some(Direction::Same) => Ok(Ordering::Equal),
                 Some(Direction::Up) => Ok(Ordering::Greater),
                 None => Err(LangError::at(
                     line,
-                    format!("Cannot order differences ({a}) and ({b}) because they have incompatible grains."),
+                    format!(
+                        "Cannot order differences ({a}) and ({b}) because their grains move in opposing directions."
+                    ),
                 )),
             }
         }
@@ -2331,5 +2453,109 @@ fn format_proof_claim(
             space.format_grouped(&lower_expr(r, vars)),
         ),
         ProofClaim::Contradiction => "contradiction".to_string(),
+    }
+}
+
+fn collect_cond_grains(cond: &CondExpr, out: &mut BTreeSet<String>) {
+    match cond {
+        CondExpr::Equal(a, b)
+        | CondExpr::NotEqual(a, b)
+        | CondExpr::Less(a, b)
+        | CondExpr::LessEq(a, b)
+        | CondExpr::Greater(a, b)
+        | CondExpr::GreaterEq(a, b)
+        | CondExpr::SameProportion(a, b) => {
+            collect_expr_grains(a, out);
+            collect_expr_grains(b, out);
+        }
+    }
+}
+
+fn collect_expr_grains(root: &ArithExpr, out: &mut BTreeSet<String>) {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        match node {
+            ArithExpr::Int { .. } | ArithExpr::Var { .. } => {}
+            ArithExpr::Grained { factors, .. } => {
+                for (name, _) in factors {
+                    out.insert(name.clone());
+                }
+            }
+            ArithExpr::Pos { inner, .. }
+            | ArithExpr::Neg { inner, .. }
+            | ArithExpr::Simplify { inner, .. }
+            | ArithExpr::Direction { inner, .. }
+            | ArithExpr::PropOf { inner, .. } => stack.push(inner),
+            ArithExpr::Add { left, right, .. }
+            | ArithExpr::Sub { left, right, .. }
+            | ArithExpr::Mul { left, right, .. }
+            | ArithExpr::Div { left, right, .. }
+            | ArithExpr::Measure {
+                total: left,
+                step: right,
+                ..
+            }
+            | ArithExpr::Apply {
+                change: left,
+                target: right,
+                ..
+            }
+            | ArithExpr::Cancel {
+                factor: left,
+                ratio: right,
+                ..
+            }
+            | ArithExpr::Index {
+                target: left,
+                index: right,
+                ..
+            }
+            | ArithExpr::Range {
+                start: left,
+                end: right,
+                ..
+            } => {
+                stack.push(left);
+                stack.push(right);
+            }
+            ArithExpr::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_cond_grains(cond, out);
+                stack.push(then_branch);
+                stack.push(else_branch);
+            }
+            ArithExpr::Repeat {
+                times, start, body, ..
+            } => {
+                stack.push(times);
+                stack.push(start);
+                stack.push(body);
+            }
+            ArithExpr::Map { list, body, .. } => {
+                stack.push(list);
+                stack.push(body);
+            }
+            ArithExpr::Zip {
+                left, right, body, ..
+            } => {
+                stack.push(left);
+                stack.push(right);
+                stack.push(body);
+            }
+            ArithExpr::Call { args, .. } => {
+                for a in args {
+                    stack.push(a);
+                }
+            }
+            ArithExpr::List { items, .. } => {
+                for item in items {
+                    stack.push(item);
+                }
+            }
+        }
     }
 }

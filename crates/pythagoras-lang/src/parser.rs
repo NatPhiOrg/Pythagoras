@@ -142,6 +142,18 @@ impl Parser {
         Ok(())
     }
 
+    fn check_ast_height(&self, line: usize, height: usize) -> LangResult<()> {
+        if height > MAX_EXPR_DEPTH {
+            return Err(LangError::at(
+                line,
+                format!(
+                    "Expression has too many chained or nested operations (limit: {MAX_EXPR_DEPTH}). Break long expressions into smaller `let` steps."
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     fn expect_binding_name(&mut self, what: &str) -> LangResult<String> {
         let line = self.line();
         let name = self.expect_ident(what)?;
@@ -565,10 +577,29 @@ impl Parser {
         self.expr_depth = self.expr_depth.saturating_add(1);
         let res = self.parse_arith_expr_inner(line);
         self.expr_depth = self.expr_depth.saturating_sub(1);
+        if self.expr_depth == 0 {
+            if let Ok(ref expr) = res {
+                self.check_ast_height(line, arith_expr_height(expr))?;
+            }
+        }
         res
     }
 
     fn parse_arith_expr_inner(&mut self, line: usize) -> LangResult<ArithExpr> {
+        if self.at_word("if")
+            || self.at_word("measure")
+            || self.at_word("apply")
+            || self.at_word("cancel")
+            || self.at_word("repeat")
+            || self.at_word("map")
+            || self.at_word("zip")
+        {
+            return self.parse_arith_keyword_expr(line);
+        }
+        self.parse_arith_range()
+    }
+
+    fn parse_arith_keyword_expr(&mut self, line: usize) -> LangResult<ArithExpr> {
         if self.consume_word("if") {
             let cond = self.parse_cond_expr()?;
             self.skip_newlines();
@@ -687,148 +718,201 @@ impl Parser {
     }
 
     fn parse_arith_range(&mut self) -> LangResult<ArithExpr> {
-        let line = self.line();
         let start = self.parse_arith_add()?;
-        if self.consume_word("to") {
-            let end = self.parse_arith_add()?;
-            return Ok(ArithExpr::Range {
-                line,
-                start: Box::new(start),
-                end: Box::new(end),
-            });
+        if self.at_word("to") {
+            return self.parse_arith_range_tail(start);
         }
         Ok(start)
     }
 
+    fn parse_arith_range_tail(&mut self, start: ArithExpr) -> LangResult<ArithExpr> {
+        let line = self.line();
+        self.advance();
+        let end = self.parse_arith_add()?;
+        Ok(ArithExpr::Range {
+            line,
+            start: Box::new(start),
+            end: Box::new(end),
+        })
+    }
+
     fn parse_arith_add(&mut self) -> LangResult<ArithExpr> {
-        let mut expr = self.parse_arith_mul()?;
-        let mut chain = 0usize;
-        loop {
+        let expr = self.parse_arith_mul()?;
+        if matches!(self.peek().kind, TokenKind::Plus | TokenKind::Minus) {
+            return self.parse_arith_add_tail(expr);
+        }
+        Ok(expr)
+    }
+
+    fn parse_arith_add_tail(&mut self, mut expr: ArithExpr) -> LangResult<ArithExpr> {
+        let mut height = arith_expr_height(&expr);
+        while matches!(self.peek().kind, TokenKind::Plus | TokenKind::Minus) {
             let line = self.line();
-            if matches!(self.peek().kind, TokenKind::Plus) {
-                chain = chain.saturating_add(1);
-                self.check_expr_depth(line, chain)?;
-                self.advance();
-                let right = self.parse_arith_mul()?;
-                expr = ArithExpr::Add {
+            let is_plus = matches!(self.peek().kind, TokenKind::Plus);
+            self.advance();
+            let right = self.parse_arith_mul()?;
+            height = height.max(arith_expr_height(&right)).saturating_add(1);
+            self.check_ast_height(line, height)?;
+            expr = if is_plus {
+                ArithExpr::Add {
                     line,
                     left: Box::new(expr),
                     right: Box::new(right),
-                };
-            } else if matches!(self.peek().kind, TokenKind::Minus) {
-                chain = chain.saturating_add(1);
-                self.check_expr_depth(line, chain)?;
-                self.advance();
-                let right = self.parse_arith_mul()?;
-                expr = ArithExpr::Sub {
-                    line,
-                    left: Box::new(expr),
-                    right: Box::new(right),
-                };
+                }
             } else {
-                break;
-            }
+                ArithExpr::Sub {
+                    line,
+                    left: Box::new(expr),
+                    right: Box::new(right),
+                }
+            };
         }
         Ok(expr)
     }
 
     fn parse_arith_mul(&mut self) -> LangResult<ArithExpr> {
-        let mut expr = self.parse_arith_unary()?;
-        let mut chain = 0usize;
-        loop {
+        let expr = self.parse_arith_unary()?;
+        if matches!(self.peek().kind, TokenKind::Star | TokenKind::Slash) {
+            return self.parse_arith_mul_tail(expr);
+        }
+        Ok(expr)
+    }
+
+    fn parse_arith_mul_tail(&mut self, mut expr: ArithExpr) -> LangResult<ArithExpr> {
+        let mut height = arith_expr_height(&expr);
+        while matches!(self.peek().kind, TokenKind::Star | TokenKind::Slash) {
             let line = self.line();
-            if matches!(self.peek().kind, TokenKind::Star) {
-                chain = chain.saturating_add(1);
-                self.check_expr_depth(line, chain)?;
-                self.advance();
-                let right = self.parse_arith_unary()?;
-                expr = ArithExpr::Mul {
+            let is_star = matches!(self.peek().kind, TokenKind::Star);
+            self.advance();
+            let right = self.parse_arith_unary()?;
+            height = height.max(arith_expr_height(&right)).saturating_add(1);
+            self.check_ast_height(line, height)?;
+            expr = if is_star {
+                ArithExpr::Mul {
                     line,
                     left: Box::new(expr),
                     right: Box::new(right),
-                };
-            } else if matches!(self.peek().kind, TokenKind::Slash) {
-                chain = chain.saturating_add(1);
-                self.check_expr_depth(line, chain)?;
-                self.advance();
-                let right = self.parse_arith_unary()?;
-                expr = ArithExpr::Div {
-                    line,
-                    left: Box::new(expr),
-                    right: Box::new(right),
-                };
+                }
             } else {
-                break;
-            }
+                ArithExpr::Div {
+                    line,
+                    left: Box::new(expr),
+                    right: Box::new(right),
+                }
+            };
         }
         Ok(expr)
     }
 
     fn parse_arith_unary(&mut self) -> LangResult<ArithExpr> {
-        let line = self.line();
-        self.check_expr_depth(line, 1)?;
-        self.expr_depth = self.expr_depth.saturating_add(1);
-        let res = self.parse_arith_unary_inner(line);
-        self.expr_depth = self.expr_depth.saturating_sub(1);
-        res
-    }
-
-    fn parse_arith_unary_inner(&mut self, line: usize) -> LangResult<ArithExpr> {
-        if matches!(self.peek().kind, TokenKind::Plus) {
-            self.advance();
-            let inner = self.parse_arith_unary()?;
-            return Ok(ArithExpr::Pos {
-                line,
-                inner: Box::new(inner),
-            });
-        }
-        if matches!(self.peek().kind, TokenKind::Minus) {
-            self.advance();
-            let inner = self.parse_arith_unary()?;
-            return Ok(ArithExpr::Neg {
-                line,
-                inner: Box::new(inner),
-            });
-        }
-        if self.consume_word("simplify") {
-            let inner = self.parse_arith_unary()?;
-            return Ok(ArithExpr::Simplify {
-                line,
-                inner: Box::new(inner),
-            });
-        }
-        if self.consume_word("direction") {
-            let inner = self.parse_arith_unary()?;
-            return Ok(ArithExpr::Direction {
-                line,
-                inner: Box::new(inner),
-            });
-        }
-        if let (TokenKind::Word(prop), TokenKind::Word(of_kw)) =
-            (&self.peek().kind, &self.peek_at(1).kind)
-        {
-            if of_kw == "of" {
-                let prop = prop.clone();
-                self.advance();
-                self.advance();
-                let inner = self.parse_arith_unary()?;
-                return Ok(ArithExpr::PropOf {
-                    line,
-                    prop,
-                    inner: Box::new(inner),
-                });
-            }
+        let has_prefix = matches!(self.peek().kind, TokenKind::Plus | TokenKind::Minus)
+            || self.at_word("simplify")
+            || self.at_word("direction")
+            || matches!(
+                (&self.peek().kind, &self.peek_at(1).kind),
+                (TokenKind::Word(_), TokenKind::Word(of_kw)) if of_kw == "of"
+            );
+        if has_prefix {
+            return self.parse_arith_unary_prefixed();
         }
         self.parse_arith_postfix()
     }
 
+    fn parse_arith_unary_prefixed(&mut self) -> LangResult<ArithExpr> {
+        enum UnaryPrefix {
+            Pos(usize),
+            Neg(usize),
+            Simplify(usize),
+            Direction(usize),
+            PropOf(usize, String),
+        }
+
+        let mut prefixes = Vec::new();
+        loop {
+            let line = self.line();
+            if matches!(self.peek().kind, TokenKind::Plus) {
+                self.advance();
+                prefixes.push(UnaryPrefix::Pos(line));
+            } else if matches!(self.peek().kind, TokenKind::Minus) {
+                self.advance();
+                prefixes.push(UnaryPrefix::Neg(line));
+            } else if self.consume_word("simplify") {
+                prefixes.push(UnaryPrefix::Simplify(line));
+            } else if self.consume_word("direction") {
+                prefixes.push(UnaryPrefix::Direction(line));
+            } else if let (TokenKind::Word(prop), TokenKind::Word(of_kw)) =
+                (&self.peek().kind, &self.peek_at(1).kind)
+            {
+                if of_kw == "of" {
+                    let prop = prop.clone();
+                    self.advance();
+                    self.advance();
+                    prefixes.push(UnaryPrefix::PropOf(line, prop));
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+            self.check_expr_depth(line, prefixes.len())?;
+        }
+
+        let mut expr = self.parse_arith_postfix()?;
+        let mut height = arith_expr_height(&expr);
+        for prefix in prefixes.into_iter().rev() {
+            height = height.saturating_add(1);
+            let line = match &prefix {
+                UnaryPrefix::Pos(l)
+                | UnaryPrefix::Neg(l)
+                | UnaryPrefix::Simplify(l)
+                | UnaryPrefix::Direction(l)
+                | UnaryPrefix::PropOf(l, _) => *l,
+            };
+            self.check_ast_height(line, height)?;
+            expr = match prefix {
+                UnaryPrefix::Pos(line) => ArithExpr::Pos {
+                    line,
+                    inner: Box::new(expr),
+                },
+                UnaryPrefix::Neg(line) => ArithExpr::Neg {
+                    line,
+                    inner: Box::new(expr),
+                },
+                UnaryPrefix::Simplify(line) => ArithExpr::Simplify {
+                    line,
+                    inner: Box::new(expr),
+                },
+                UnaryPrefix::Direction(line) => ArithExpr::Direction {
+                    line,
+                    inner: Box::new(expr),
+                },
+                UnaryPrefix::PropOf(line, prop) => ArithExpr::PropOf {
+                    line,
+                    prop,
+                    inner: Box::new(expr),
+                },
+            };
+        }
+        Ok(expr)
+    }
+
     fn parse_arith_postfix(&mut self) -> LangResult<ArithExpr> {
-        let mut expr = self.parse_arith_primary()?;
+        let expr = self.parse_arith_primary()?;
+        if matches!(self.peek().kind, TokenKind::LBracket) {
+            return self.parse_arith_postfix_tail(expr);
+        }
+        Ok(expr)
+    }
+
+    fn parse_arith_postfix_tail(&mut self, mut expr: ArithExpr) -> LangResult<ArithExpr> {
+        let mut height = arith_expr_height(&expr);
         while matches!(self.peek().kind, TokenKind::LBracket) {
             let line = self.line();
             self.advance();
             let index = self.parse_arith_expr()?;
             self.expect_token(TokenKind::RBracket, "']'")?;
+            height = height.max(arith_expr_height(&index)).saturating_add(1);
+            self.check_ast_height(line, height)?;
             expr = ArithExpr::Index {
                 line,
                 target: Box::new(expr),
@@ -839,6 +923,16 @@ impl Parser {
     }
 
     fn parse_arith_primary(&mut self) -> LangResult<ArithExpr> {
+        if matches!(self.peek().kind, TokenKind::LParen) {
+            self.advance();
+            let inner = self.parse_arith_expr()?;
+            self.expect_token(TokenKind::RParen, "')'")?;
+            return Ok(inner);
+        }
+        self.parse_arith_atom()
+    }
+
+    fn parse_arith_atom(&mut self) -> LangResult<ArithExpr> {
         let tok = self.advance();
         match tok.kind {
             TokenKind::Int(digits) => Ok(ArithExpr::Int {
@@ -877,11 +971,6 @@ impl Parser {
                         name,
                     })
                 }
-            }
-            TokenKind::LParen => {
-                let inner = self.parse_arith_expr()?;
-                self.expect_token(TokenKind::RParen, "')'")?;
-                Ok(inner)
             }
             TokenKind::LBracket => {
                 self.skip_newlines();
@@ -1630,3 +1719,113 @@ static EOF_TOKEN: Token = Token {
     line: 0,
     kind: TokenKind::Eof,
 };
+
+fn push_cond_children<'a>(
+    cond: &'a CondExpr,
+    depth: usize,
+    stack: &mut Vec<(&'a ArithExpr, usize)>,
+) {
+    match cond {
+        CondExpr::Equal(a, b)
+        | CondExpr::NotEqual(a, b)
+        | CondExpr::Less(a, b)
+        | CondExpr::LessEq(a, b)
+        | CondExpr::Greater(a, b)
+        | CondExpr::GreaterEq(a, b)
+        | CondExpr::SameProportion(a, b) => {
+            stack.push((a, depth));
+            stack.push((b, depth));
+        }
+    }
+}
+
+/// Compute the true height of an [`ArithExpr`] AST iteratively (without recursion).
+fn arith_expr_height(root: &ArithExpr) -> usize {
+    let mut max_h = 0usize;
+    let mut stack: Vec<(&ArithExpr, usize)> = vec![(root, 1)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth > max_h {
+            max_h = depth;
+        }
+        let next = depth.saturating_add(1);
+        match node {
+            ArithExpr::Int { .. } | ArithExpr::Grained { .. } | ArithExpr::Var { .. } => {}
+            ArithExpr::Pos { inner, .. }
+            | ArithExpr::Neg { inner, .. }
+            | ArithExpr::Simplify { inner, .. }
+            | ArithExpr::Direction { inner, .. }
+            | ArithExpr::PropOf { inner, .. } => stack.push((inner, next)),
+            ArithExpr::Add { left, right, .. }
+            | ArithExpr::Sub { left, right, .. }
+            | ArithExpr::Mul { left, right, .. }
+            | ArithExpr::Div { left, right, .. }
+            | ArithExpr::Measure {
+                total: left,
+                step: right,
+                ..
+            }
+            | ArithExpr::Apply {
+                change: left,
+                target: right,
+                ..
+            }
+            | ArithExpr::Cancel {
+                factor: left,
+                ratio: right,
+                ..
+            }
+            | ArithExpr::Index {
+                target: left,
+                index: right,
+                ..
+            }
+            | ArithExpr::Range {
+                start: left,
+                end: right,
+                ..
+            } => {
+                stack.push((left, next));
+                stack.push((right, next));
+            }
+            ArithExpr::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                push_cond_children(cond, next, &mut stack);
+                stack.push((then_branch, next));
+                stack.push((else_branch, next));
+            }
+            ArithExpr::Repeat {
+                times, start, body, ..
+            } => {
+                stack.push((times, next));
+                stack.push((start, next));
+                stack.push((body, next));
+            }
+            ArithExpr::Map { list, body, .. } => {
+                stack.push((list, next));
+                stack.push((body, next));
+            }
+            ArithExpr::Zip {
+                left, right, body, ..
+            } => {
+                stack.push((left, next));
+                stack.push((right, next));
+                stack.push((body, next));
+            }
+            ArithExpr::Call { args, .. } => {
+                for a in args {
+                    stack.push((a, next));
+                }
+            }
+            ArithExpr::List { items, .. } => {
+                for item in items {
+                    stack.push((item, next));
+                }
+            }
+        }
+    }
+    max_h
+}

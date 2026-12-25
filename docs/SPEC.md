@@ -10,7 +10,7 @@ This specification defines the exact, implementation-independent rules of **The 
 ## 1. Design Principles
 
 1. **Integers, ratios of integers, and exact algebra.** Every calculation is built strictly from exact whole numbers, exact ratios of integers, explicit units, and finite algebraic rules. No floating-point numbers (like `f32` or `f64`) or decimal approximations exist anywhere in the language, verifier, or compute engine.
-2. **Zero hidden laws.** At Layer 0, neither associativity nor commutativity is assumed. Every algebraic law must be explicitly declared inside a `Space`.
+2. **Explicit mathematical setting, zero hidden algebraic laws.** Pythagoras operates inside a clearly declared setting of stable, immutable values and standard equational logic. At Layer 0, neither associativity, commutativity, identity elements, nor cancellation is assumed—every algebraic law must be explicitly declared inside a `Space`.
 3. **Preserve distinctions—never silently collapse them.** Every measured quantity keeps its grain (even at zero), and every ratio keeps both its numeric denominator and its units until you explicitly choose to cancel or simplify them.
 4. **Human-friendly expressions.** Every keyword, proof step, display form, and error message uses plain English rather than academic terms or compiler abbreviations.
 
@@ -89,15 +89,17 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
 
 ### 3.3 Amount, Difference & Direction
 - **`Direction`** is the three-way outcome `Down`, `Same`, or `Up`.
-- **`Amount`** is a strictly non-negative multi-grain quantity (`0`, `0px`, `7a`, `1a + 1b`, `12px^2`):
-  - **Every quantity—including zero—keeps its explicit grain:** `0px` stays `0px`, `0px + 0tick` stays `0px + 0tick`, and bare `0` stays dimensionless `0`.
-  - **Combination (`+`):** Matching grains add directly (`3a + 4a = 7a`, `0px + 5px = 5px`); different grains stay distinct (`1a + 1b = 1a + 1b`, `0px + 5tick = 0px + 5tick`).
+- **`Amount`** is a strictly non-negative multi-grain quantity (`0`, `0px`, `7a`, `1a + 1b`, `12px^2`), and **`Difference`** is a signed per-grain directed change (`0`, `0px`, `+1a`, `-1a`, `-1a + 1b`):
+  - **Absent vs. zero grains:** `1px` means *one pixel, with ticks absent*. `1px + 0tick` means *one pixel and zero ticks* (`tick` is explicitly recorded at count `0`). Every quantity—including zero—keeps its recorded units (`0px` stays `0px`, `4a - 4a = 0a`, `0px + 0tick` stays `0px + 0tick`, and bare `0` stays dimensionless `0`).
+  - **Combination (`+`):** Matching grains add directly (`3a + 4a = 7a`, `0px + 5px = 5px`); different grains stay distinct and union their recorded units (`1a + 1b = 1a + 1b`, `0px + 5tick = 0px + 5tick`, `0 + 1px = 0 + 1px`).
   - **Directed Difference (`-`):** Always returns a lossless `Difference` (`5a - 4a = +1a`, `4a - 5a = -1a`, `4a - 4a = 0a`, `1b - 1a = -1a + 1b`)—never clamping to zero or stripping units.
-  - **Multiplication (`*`):** Multiplies counts and combines units (`3 * 4px = 12px` scales within the same unit; `3px * 4px = 12px^2` and `0px * 0px = 0px^2` form compound units).
-- **`Difference`** is a signed per-grain directed change (`0`, `0px`, `+1a`, `-1a`, `-1a + 1b`), supporting addition, subtraction, and multiplication (`3 * (-4px) = -12px`, `(-3px) * (-3px) = +9px^2`):
+  - **Multiplication (`*`):** Multiplies counts and combines units (`3 * 4px = 12px`, `3px * 4px = 12px^2`, `0px * 0px = 0px^2`, `(-3px) * (-3px) = +9px^2`).
+  - **Domain zeros & exact cancellation:** Multiplying any quantity `A` by bare `0` extracts `A`'s exact zero with the same recorded units (`Z(A) = 0 * A`, for example `0 * (3px + 7tick) = 0px + 0tick`). Local zeros obey `A + Z(A) == A`, `Z(A) + Z(A) == Z(A)`, `Z(A + B) == Z(A) + Z(B)`, `Z(A * B) == Z(A) * Z(B)`, and unit containment (`A`'s recorded units are a subset of `B`'s iff `Z(A) + Z(B) == Z(B)`). Under stored equality (`==`):
+    - **Additive cancellation with recorded zeros:** `A + C == B + C` if and only if `A + Z(C) == B + Z(C)` (cancelling `C`'s count while preserving its recorded zero; ordinary `A == B` holds whenever `A` and `B` agree on which of `C`'s units they contain).
+    - **Single-unit multiplicative cancellation:** A nonzero quantity `C` cancels multiplicatively under stored equality if and only if its recorded domain has exactly one unit.
+  - **Value projection & Layer 0 `"Grained Arithmetic"`:** Dropping zero-valued grains recovers ordinary whole-number / signed polynomial arithmetic (`0 + A = A` and unrestricted `A + C = B + C => A = B`). The built-in Layer 0 `"Grained Arithmetic"` space models this single-domain / value equality, while Layer 1's stored multi-domain quantities keep every recorded zero intact.
   - `direction()` returns `Some(Same)` when every present grain is zero, `Some(Up)` when every non-zero grain moved upward (`+2a + 3b`), `Some(Down)` when every non-zero grain moved downward (`-2a - 3b`), and `None` when grains moved in opposing directions (`+2a - 3b`); per-grain directions are available via `direction_of`.
   - `Amount::apply(diff)` applies a `Difference` to an `Amount`, preserving units and succeeding when every grain stays non-negative and failing cleanly otherwise.
-- *(Algebraic note: over independent base grains `G`, `Amount` forms the polynomial semiring `N[G]` and `Difference` forms the signed polynomial ring `Z[G]`, where `GrainTable` resolution is an exact substitution preserving `+`, `-`, and `*`.)*
 
 ### 3.4 Exact Measurement, Unreduced Ratios & Bounded Repetition
 - **`measure(total, step)`** performs exact Euclidean division on any single-grain `Amount` or `Difference` by a positive single-grain `step` of the same unit, returning `Measurement { steps, step_unit, remainder }` such that:
@@ -113,14 +115,14 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
 
 ### 3.5 Why Units and Factors Never Cancel Silently (`cancel` & `simplify`)
 Conventional math silently cancels matching units (`mm / mm → 1`, `px·tick / tick → px`) and silently reduces fractions (`20/40 → 1/2`). Both shortcuts throw away real information and hide modeling assumptions:
-- **Hidden rate assumptions:** Multiplying a measured speed by a duration—`(47px / 10tick) * 10tick`—produces `470/10 px·tick/tick`. Collapsing `tick/tick` into `px` so you can add a static `5px` is not a free identity; it explicitly assumes that the rate held constant across those ticks.
+- **Hidden rate assumptions:** Applying an average measured speed `47px / 10tick` to a *different* duration—`(47px / 10tick) * 20tick`—produces `940/10 px·tick/tick`. Collapsing `tick/tick` into `px` so you can add a static `5px` is not a free identity; it explicitly assumes that the average rate held across that new interval.
 - **Hidden dimensional collapse:** Turning `20mm / 40mm` into bare `20/40` makes a ratio of lengths indistinguishable from a ratio of times (`20tick / 40tick`) or a geometric spread (`16px^2 / 25px^2`), allowing unrelated domains to mix silently.
 - **Hidden resolution loss:** Reducing `20/40` to `1/2` discards the fact that the measurement was taken out of `40` grains rather than `2`.
 
 Pythagoras keeps every numeric factor and every unit intact by default. When you decide that a specific factor, unit, or both no longer matter in your model, you declare that exact step with **`cancel <amount> in <ratio>`** (`Ratio::cancel` in Layer 1):
-- **Cancel only a unit:** `cancel 1tick in ((47px / 10tick) * 10tick)` → `470/10 px`
+- **Cancel only a unit:** `cancel 1tick in ((47px / 10tick) * 20tick)` → `940/10 px`
 - **Cancel only a numeric factor (partial simplification):** `cancel 10 in (20 / 40)` → `2/4` (reduces by `10` without collapsing all the way to `1/2`)
-- **Cancel both together:** `cancel 10tick in ((47px / 10tick) * 10tick)` → `47/1 px` (now directly combinable with `+ 5px`)
+- **Cancel both together:** `cancel 10tick in ((47px / 10tick) * 20tick)` → `94/1 px` (now directly combinable with `+ 5px`)
 - **Explicitly drop matching units to a bare ratio:** `cancel 1mm in (20mm / 40mm)` → `20/40` (or `cancel 20mm` → `1/2`), making the choice to leave the dimensional world explicit and visible in the code (and resolution-invariant under `grains { ... }`).
 
 If you want pure bare numbers without tracking units in the first place, simply write bare numbers (`20 / 40`, `16 / 25`). For full numeric reduction to lowest terms (with positive denominator, never touching units), use **`simplify r`** (`Ratio::simplify`, which returns both the reduced ratio and the dropped factor).
@@ -133,7 +135,7 @@ In geometry, working directly with squared areas (quadrance, `px^2`) and area ra
 One simple rule (`define t as t^2 = k`) builds three exact systems purely from integers, ratios, and algebra:
 - **`t^2 = 2` (exact `√2`):** Captures every algebraic relation involving `√2` using only integer ratios—for example `(3 + 2*t) * (3 - 2*t) = 1` and `(3*t) * (3*t) = 18`—with zero infinite decimals.
 - **`i^2 = -1` (exact complex arithmetic):** On a 2D grid, turning a point a quarter-turn (90°) maps `(1, 0) → (0, 1)` and `(0, 1) → (-1, 0)`, so two quarter-turns flip the sign—which is literally `i^2 = -1`. In 2×2 matrix form, multiplying by `a + b*i` applies the exact discrete turn-and-scale matrix `[[a, -b], [b, a]]` to `(x, y)` with zero trigonometry and zero rounding error.
-- **`dx^2 = 0` (algebraic calculus without limits):** Without dropping any information, treating `1dx` as an ordinary grain gives full lossless polynomial calculus automatically—for example `(4 + 1dx) * (4 + 1dx) = 16 + 8dx + 1dx^2` and `(4 + 1dx)^3 = 64 + 48dx + 12dx^2 + 1dx^3` preserve the exact value, every higher derivative (slope, curvature, jerk), and the exact discrete change for any finite step size in one finite expression.
+- **`dx^2 = 0` (algebraic calculus without limits):** Without dropping any information, treating `1dx` as an ordinary grain gives full polynomial calculus automatically—for example `(4 + 1dx) * (4 + 1dx) = 16 + 8dx + 1dx^2` and `(4 + 1dx)^3 = 64 + 48dx + 12dx^2 + 1dx^3` preserve the exact value, every scaled higher derivative (slope `f'(x)`, second-order term `f''(x)/2!`, third-order term `f'''(x)/3!`, and so on), and the exact discrete change for any finite step size in one finite expression (lossless across all polynomial coefficients).
   - Explicitly declaring `dx^2 = 0` chooses first-order truncation (discarding `dx^2` and higher, which also makes division of rational formulas finite): evaluating any polynomial or rational formula `f(x)` at `x + dx` yields `f(x) + f'(x) * dx` in a single finite calculation with zero limits, zero `h → 0`, and total precision (automatically obeying the sum, product, quotient, and chain rules). For `x * x` at `4`, `(4 + dx) * (4 + dx)` yields `16 + 8*dx`, giving the exact derivative `8` while keeping it distinct from the actual single-grain step `5^2 - 4^2 = +9`.
 
 These symbolic pairs stay strictly separate from measurement grains (`px`, `mm`, `tick`), and keep their ratio components reduced to lowest terms so repeated multiplications never blow up denominators. Dividing by a non-zero element whose determinant `c^2 - k * d^2` is zero (such as `3*dx` when `dx^2 = 0`) is rejected cleanly as non-invertible.
@@ -151,10 +153,10 @@ Layer 2 puts one clean, human-readable syntax over both Layer 0 (`pythagoras-cor
 - **Explicit grouping in zero-law spaces:** Unparenthesized chains of two infix operations (such as `A ★ B ★ C`) inside a `space` or `prove` block are rejected cleanly so associativity is never assumed.
 
 ### 4.2 Statements & Commands
-- **`grains { ... }`:** Declares base grains (`base px`) and derived conversions (`1mm = 1000px`, `1cm = 10mm`). A file may declare at most one `grains { ... }` block, and it must appear before any `define`, `let`, `show`, or `check` statements so every quantity resolves under the same unit table; undeclared unit typos (including `0mn`) fail immediately.
+- **`grains { ... }`:** Declares base grains (`base px`) and derived conversions (`1mm = 1000px`, `1cm = 10mm`). A file may declare at most one `grains { ... }` block, and it must appear before any `define` (including `define t as t^2 = k`), `let`, `show`, or `check` statements so every quantity resolves under the same unit table; undeclared unit typos (including `0mn`) fail immediately.
 - **Pure functions & algebraic extensions (`define`):**
   - `define f(x, y) = ...` (or multi-step `define f(x, y) { let ...; expr }`): strictly pure, non-recursive functions statically checked at definition time for free names, arity, acyclicity, and declared grains. File-level `let` bindings are immutable so functions never change meaning later in a file.
-  - `define t as t^2 = k`: declares a paired-number rule (`i^2 = -1`, `dx^2 = 0`, `t^2 = 2`) kept strictly separate from measurement grains, with exact components read by name (`base of z`, `dx of formal`, `i of z`).
+  - `define t as t^2 = k`: declares a paired-number rule (`i^2 = -1`, `dx^2 = 0`, `t^2 = 2`) kept strictly separate from measurement grains (and cannot shadow any grain name already used earlier in the file), with exact components read by name (`base of z`, `dx of formal`, `i of z`).
 - **Arithmetic, comparisons, conditionals & 0-based lists:**
   - `let`, `show`, `+`, `-`, unary `+` / `-` (explicit upward/downward `Difference`s kept strictly separate from non-negative `Amount`s), `*`, `/`, `measure ... by ...`, `simplify`, `cancel <amount> in <ratio>`, `direction`, `apply ... to ...`, bounded `repeat N times from ... with x -> ...`.
   - Pure conditionals `if <cond> then <a> else <b>` and exact `check` assertions share one condition grammar supporting `==`, `!=`, `<`, `<=`, `>`, `>=`, and `same_proportion(...)`. All comparisons require matching value kinds (preventing silent cross-type traps like `i * i != -1`).
@@ -183,7 +185,7 @@ Every arithmetic expression in `.ptg` evaluates to one of seven distinct runtime
 | Kind | Examples (Printed Form) | Notes |
 |---|---|---|
 | `Amount` | `0`, `0px`, `7a`, `1a + 1b`, `0px + 0tick` | Non-negative multi-grain quantity; every zero keeps its grain. |
-| `Difference` | `0`, `0px`, `+1a`, `-1a`, `-1a + 1b` | Signed directed change; kept strictly separate from `Amount`. |
+| `Difference` | `0`, `0px`, `+1a`, `-1a`, `-1a + 1b` | Signed directed change; kept strictly separate from `Amount` (zero differences display without a sign, while non-zero differences always show a leading `+` or `-`). |
 | `Direction` | `down`, `same`, `up`, `incomparable` | Three-way outcome from `direction <expr>`. |
 | `Measurement` | `4 step(s) of (10mm) with (7mm) leftover` | Euclidean division result (`steps of` → `Difference`; `remainder of` → `Amount`). |
 | `Ratio` | `20/40`, `8/1`, `47/1 px`, `47/10 px/tick`, `16/25 px^2/px^2` | Unreduced `numerator / denominator` (`denominator != 0`); units never cancel silently. |
@@ -192,7 +194,7 @@ Every arithmetic expression in `.ptg` evaluates to one of seven distinct runtime
 
 **Comparison discipline:**
 - `==` and `!=` require **matching value kinds** on both sides (comparing an `Extension` with a bare `Amount` or `Difference`, or a `Ratio` with an `Amount`, is an explicit error rather than silently returning `false`/`true`).
-- `<`, `<=`, `>`, `>=` require matching kinds (`Amount` vs. `Amount`, `Difference` vs. `Difference`, or `Ratio` vs. `Ratio` with matching units). Ordering incomparable grains (including `0px < 0tick`) fails cleanly.
+- `<`, `<=`, `>`, `>=` require matching kinds (`Amount` vs. `Amount`, `Difference` vs. `Difference`, or `Ratio` vs. `Ratio` with matching units). For `Amount` and `Difference`, both sides must share the exact same recorded grain domain (so `0px < 1tick`, `0px < 0tick`, and `1px < 2px + 1tick` all fail cleanly, while `1px + 0tick < 2px + 1tick` succeeds).
 - `same_proportion(a, b)` requires two `Ratio`s with matching units and works in both `check` and `if`.
 - `Amount` and `Difference` never mix silently in `+`, `-`, or `*`, except scaling a `Difference` by a bare non-negative `Amount` (`3 * (-4px) = -12px`). To combine a signed change with an amount, use `apply <diff> to <amount>` or unary `+` (`(+4px) + (-1px)`).
 
@@ -214,11 +216,11 @@ From lowest to highest precedence in `.ptg` arithmetic expressions:
 - **Disjoint namespaces:** Algebraic extension generators are tracked in a dedicated registry strictly separate from `grains { ... }` units and `let` bindings; writing a glued literal like `2i` when `i` is a declared generator is rejected with a direct hint (`2 * i`), while binding `let z = 1 + i` never collides with a measurement grain `2z`.
 - **Static `define` validation:** Every `define f(...)` body is validated at definition time for free variables, defined callees, argument arity, acyclicity (rejecting unused self-recursion), and declared grains—even if `f` is never called.
 - **Reserved words & string escapes:** Keywords (`grains`, `base`, `let`, `define`, `as`, `show`, `check`, `same_proportion`, `space`, `prove`, `if`, `then`, `else`, `measure`, `by`, `apply`, `to`, `cancel`, `in`, `repeat`, `times`, `from`, `with`, `map`, `zip`, `simplify`, `direction`, `of`) are rejected in all binding positions. Quoted strings support `\\` and `\"` escapes and round-trip identically through `expand` and `compact`.
-- **Proof records:** Inside `by contradiction` (`ProveDistinct`), the Layer 0 verifier tracks assumption dependency per sub-step and flags assumption-independent contradictions (`has_independent_conflict`) as space-level conflicts. `RunReport` stores `CheckedProof { proof, cited_steps }` with `cited_facts()` so programmatic callers always read the exact conclusion(s) cited by `Conclusion:`. Word-like prefix operators render as `neg(a)` (never joining into `nega`), and `distinct` space declarations reject `=` conclusions.
+- **Proof records:** Inside `by contradiction` (`ProveDistinct`), the Layer 0 verifier tracks assumption dependency per sub-step and flags assumption-independent contradictions (`has_independent_conflict`) as space-level conflicts. `RunReport` stores sealed `CheckedProof` records exposing read-only getters (`proof()`, `cited_steps()`, `cited_facts()`) so programmatic callers always read the exact verified conclusion(s) cited by `Conclusion:`. Word-like prefix operators render as `neg(a)` (never joining into `nega`), and `distinct` space declarations reject `=` conclusions.
 
 ### 5.4 Explicit Resource Limits
 To ensure every run terminates cleanly with a plain-English error instead of hanging or overflowing the stack:
-- **Expression tree depth (`MAX_EXPR_DEPTH`):** `256` nested or chained binary operations per expression.
+- **Expression tree height (`MAX_EXPR_DEPTH`):** `256` maximum constructed AST height per expression across all forms (including nested sums/products, unary chains, and postfix indexing `v[i][j]...`); unary `+`/`-` chains round-trip cleanly without adding redundant parentheses.
 - **Range length (`MAX_LIST_LEN`):** `100,000` elements in a single `a to b` range.
 - **Single `repeat` count (`MAX_REPEAT_STEPS`):** `1,000,000` iterations.
 - **Total arithmetic evaluation steps (`MAX_EVAL_STEPS`):** `2,000,000` steps per file (or per interactive REPL turn).

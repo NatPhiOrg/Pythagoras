@@ -1,10 +1,14 @@
 //! End-to-end integration tests for `pythagoras-lang` (Layer 2 `.ptg` language).
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use pythagoras_lang::{compact_source, expand_source, run_source, Session, Value};
+use pythagoras_core::{verify_proof, Expression, Fact, ProofScript, Step};
+use pythagoras_lang::{
+    compact_source, expand_source, grained_arithmetic_space, run_source, Session, Value,
+};
 
 #[test]
 fn all_example_ptg_files_run_and_verify_cleanly() {
@@ -597,9 +601,9 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
         }
     "#;
     let cited_report = run_source(cited_src).unwrap();
-    assert_eq!(cited_report.proofs[0].cited_steps, vec![1]);
+    assert_eq!(cited_report.proofs[0].cited_steps(), &[1]);
     assert_eq!(
-        cited_report.proofs[0].cited_facts()[0].format_in(cited_report.proofs[0].proof.space()),
+        cited_report.proofs[0].cited_facts()[0].format_in(cited_report.proofs[0].proof().space()),
         "0 != 1"
     );
 
@@ -672,6 +676,142 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
     // Invalid cancellations fail clearly (non-dividing factor, unit missing from numerator).
     assert!(run_source("let bad = cancel 3 in (20 / 40)\n").is_err());
     assert!(run_source("let bad = cancel 1tick in (47px / 10tick)\n").is_err());
+}
+
+#[test]
+fn review_iii_depth_ordering_and_extension_regressions() {
+    // (a) Nested sums (48 x 24) and long postfix indexing ([1][0][0]...) hit the AST height cap
+    //     cleanly instead of overflowing the stack.
+    let mut nested_sum = "1".to_string();
+    let tail = " + 1".repeat(24);
+    for _ in 0..48 {
+        nested_sum = format!("({nested_sum}{tail})");
+    }
+    assert!(run_source(&format!("show {nested_sum}\n")).is_err());
+
+    let deep_index = format!("show [1]{}\n", "[0]".repeat(1200));
+    assert!(run_source(&deep_index).is_err());
+
+    // (b) 100 chained unary `+` signs round-trip cleanly through expand and compact.
+    let unary_chain = format!("let u = {}1\ncheck u == +1\n", "+".repeat(100));
+    let unary_expanded = expand_source(&unary_chain).unwrap();
+    assert_eq!(run_source(&unary_expanded).unwrap().checks_passed, 1);
+    let unary_compacted = compact_source(&unary_expanded).unwrap();
+    assert_eq!(run_source(&unary_compacted).unwrap().checks_passed, 1);
+
+    // (c) Ordering incompatible domains (0px < 1tick, 0px < 0tick, 1px < 2px + 1tick) fails cleanly,
+    //     while matching multi-grain domains (1px + 0tick < 2px + 1tick) succeed.
+    assert!(run_source("check 0px < 1tick\n").is_err());
+    assert!(run_source("check 0px < 0tick\n").is_err());
+    assert!(run_source("check 1px < 2px + 1tick\n").is_err());
+    assert!(run_source("check +0px < +1tick\n").is_err());
+    assert_eq!(
+        run_source("check 1px + 0tick < 2px + 1tick\ncheck +(1px + 0tick) < +(2px + 1tick)\n")
+            .unwrap()
+            .checks_passed,
+        2
+    );
+
+    // (d) `define i as i^2 = -1` cannot precede `grains { ... }` and cannot shadow an earlier grain.
+    assert!(run_source("define i as i^2 = -1\ngrains { base px }\n").is_err());
+    assert!(run_source(
+        "define distance(x) = x * 1i\nshow distance(3)\ndefine i as i^2 = -1\nshow distance(3)\n"
+    )
+    .is_err());
+}
+
+#[test]
+fn grained_arithmetic_space_verifies_explicit_laws_and_cancellation_in_layer_zero() {
+    let mut space = grained_arithmetic_space().unwrap();
+    space.add_symbol("x", "Amount").unwrap();
+    space.add_symbol("3a", "Amount").unwrap();
+    space.add_symbol("4a", "Amount").unwrap();
+
+    let va = Expression::var("A");
+    let zero = Expression::symbol("0");
+    let one = Expression::symbol("1");
+    let x = Expression::symbol("x");
+    let three_a = Expression::symbol("3a");
+    let four_a = Expression::symbol("4a");
+
+    space
+        .add_rule(
+            "given",
+            BTreeMap::new(),
+            Expression::binary("+", x.clone(), three_a.clone()),
+            Expression::binary("+", four_a.clone(), three_a.clone()),
+        )
+        .unwrap();
+
+    let mut script = ProofScript::new("Verify zero identity, distinctness, and cancellation");
+    script.add_var("A", "Amount").unwrap();
+
+    let mut bind_a = BTreeMap::new();
+    bind_a.insert("A".into(), va.clone());
+
+    let s1 = script.push(Step::by_rule("add_zero_right", bind_a.clone()));
+    let s2 = script.push(Step::by_rule("add_zero_left", bind_a));
+    let s3 = script.push(Step::Flip(s2));
+    let s4 = script.push(Step::Chain(s1, s3));
+    let s5 = script.push(Step::by_rule("zero_isnt_one", BTreeMap::new()));
+    let s6 = script.push(Step::by_rule("given", BTreeMap::new()));
+    let mut bind_cancel = BTreeMap::new();
+    bind_cancel.insert("A".into(), x.clone());
+    bind_cancel.insert("B".into(), four_a.clone());
+    bind_cancel.insert("C".into(), three_a);
+    let s7 = script.push(Step::by_rule_because("cancel_add", bind_cancel, vec![s6]));
+
+    let one_plus_one = Expression::binary("+", one.clone(), one.clone());
+    let mut bind_no_zero = BTreeMap::new();
+    bind_no_zero.insert("A".into(), one.clone());
+    bind_no_zero.insert("B".into(), one.clone());
+    let s8 = script.push(Step::ProveDistinct {
+        left: one_plus_one.clone(),
+        right: zero.clone(),
+        steps: vec![
+            Step::by_rule_because("no_cancel_to_zero", bind_no_zero, vec![0]),
+            Step::by_rule("zero_isnt_one", BTreeMap::new()),
+            Step::Contradiction {
+                equal_step: 1,
+                distinct_step: 2,
+            },
+        ],
+    });
+
+    let verified = verify_proof(&space, &script).unwrap();
+    assert!(!verified.has_contradiction());
+    assert_eq!(
+        verified.fact(s4),
+        Some(&Fact::Equal {
+            left: Expression::binary("+", va.clone(), zero.clone()),
+            right: Expression::binary("+", zero.clone(), va),
+            kind: "Amount".into(),
+        })
+    );
+    assert_eq!(
+        verified.fact(s5),
+        Some(&Fact::Distinct {
+            left: zero.clone(),
+            right: one,
+            kind: "Amount".into()
+        })
+    );
+    assert_eq!(
+        verified.fact(s7),
+        Some(&Fact::Equal {
+            left: x,
+            right: four_a,
+            kind: "Amount".into()
+        })
+    );
+    assert_eq!(
+        verified.fact(s8),
+        Some(&Fact::Distinct {
+            left: one_plus_one,
+            right: zero,
+            kind: "Amount".into()
+        })
+    );
 }
 
 #[test]

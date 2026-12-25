@@ -1,4 +1,4 @@
-//! Explicit Layer 0 [`Space`] declaration for Grained Arithmetic.
+//! Built-in Layer 0 [`Space`] declarations provided to `.ptg` programs.
 
 use std::collections::BTreeMap;
 
@@ -11,13 +11,18 @@ fn kind_vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Build the explicitly declared Layer 0 [`Space`] for Grained Arithmetic.
+/// Build the built-in Layer 0 [`Space`] for `"Grained Arithmetic"`.
 ///
-/// Declares kinds (`Amount`, `Difference`), operations (`+`, `-`),
-/// equality rules (`grouping`, `order`, `add_zero_right`, `add_zero_left`, `self_difference`),
-/// conditional rules (`cancel_add`: `if A + C = B + C, then A = B`, and
-/// `no_cancel_to_zero`: `if A + B = 0, then A = 0`), and distinctness
-/// (`zero_isnt_one`: `0 != 1`).
+/// Models single-domain / value equality for non-negative amounts and directed
+/// differences: grouping, order, `A + 0 = A`, `0 + A = A`, `A - A = zero_diff`,
+/// unrestricted cancellation (`if A + C = B + C, then A = B`), `no_cancel_to_zero`,
+/// and `0 != 1`.
+///
+/// Note: Layer 1's multi-domain stored [`Amount`](pythagoras_arith::Amount) and
+/// [`Difference`](pythagoras_arith::Difference) preserve recorded zero grains
+/// (`1px != 1px + 0tick`), so multi-domain stored equality obeys the generalized
+/// cancellation law `A + C = B + C <=> A + 0*C = B + 0*C`; dropping zero-valued
+/// grains recovers the single-domain / value equality laws declared here.
 pub fn grained_arithmetic_space() -> CoreResult<Space> {
     let mut space = Space::new("Grained Arithmetic");
 

@@ -15,16 +15,18 @@ It does not fit into standard foundational frameworks. It is not Peano Arithmeti
 - **Precise meaning for `√2` and `i`:** One algebraic rule (`t^2 = k`) on exact pairs of integer ratios `a + b * t` gives both without infinite decimals or a continuum:
   - **`t^2 = 2` (exact `√2`):** Captures every algebraic relation involving `√2`—such as `(3 + 2*t) * (3 - 2*t) = 1`—purely in exact integer ratios.
   - **`i^2 = -1` (exact complex arithmetic):** On a 2D grid, turning a point 90° maps `(1, 0) → (0, 1) → (-1, 0)`, so two quarter-turns flip the sign (`i^2 = -1`). Multiplying by `a + b*i` applies the exact discrete turn-and-scale matrix `[[a, -b], [b, a]]` with zero trigonometry and zero rounding error.
-- **Algebraic calculus without limits:** Evaluating a polynomial with `1dx` kept as an ordinary grain preserves *all* information with zero truncation—`(4 + 1dx) * (4 + 1dx) = 16 + 8dx + 1dx^2` and `(4 + 1dx)^3 = 64 + 48dx + 12dx^2 + 1dx^3` hold the exact value, every higher derivative (velocity, curvature, jerk), and the exact finite step for any step size in one expression.
+- **Algebraic calculus without limits:** Evaluating a polynomial with `1dx` kept as an ordinary grain preserves *all* polynomial information with zero truncation—`(4 + 1dx) * (4 + 1dx) = 16 + 8dx + 1dx^2` and `(4 + 1dx)^3 = 64 + 48dx + 12dx^2 + 1dx^3` hold the exact value, every scaled higher derivative (slope `f'(x)`, second-order term `f''(x)/2!`, third-order term `f'''(x)/3!`, and so on), and the exact finite step for any step size in one expression.
   - When you explicitly want only the linear slope—or need finite division of rational formulas—declaring `dx^2 = 0` evaluates any polynomial or rational formula `f(x)` at `x + dx` to produce `f(x) + f'(x) * dx` in a single finite calculation with zero limits, zero `h → 0`, and total precision (sum, product, quotient, and chain rules follow automatically).
-- **Units and ratios that never silently collapse:** Every quantity keeps its grain (even at zero: `4a - 4a = 0a`, `0px + 0tick = 0px + 0tick`), and ratios keep both their numeric denominators and their units (`20mm / 40mm` stays `20/40 mm/mm`; `(47px / 10tick) * 10tick` stays `470/10 px·tick/tick`) until you explicitly choose to reduce or cancel them (`cancel 10tick in raw`, `simplify r`).
+- **Units and ratios that never silently collapse:** Every quantity keeps its grain (even at zero: `4a - 4a = 0a`, `0px + 0tick = 0px + 0tick`), and ratios keep both their numeric denominators and their units (`20mm / 40mm` stays `20/40 mm/mm`; `(47px / 10tick) * 20tick` stays `940/10 px·tick/tick`) until you explicitly choose to reduce or cancel them (`cancel 10tick in raw`, `simplify r`).
 - **Machine-checked zero-law proofs:** Declare any algebraic space—non-commutative, non-associative, or ordinary arithmetic—and check proofs step by step in both terse machine form and expanded plain English (`ptg expand`).
 
 ---
 
-## The Logical & Algebraic Floor (Zero Laws Assumed)
+## The Logical & Algebraic Floor (Zero Algebraic Laws Assumed)
 
-At the very bottom, we assume **neither associativity nor commutativity**. General algebraic expressions (`A ★ B`) preserve their exact grouping and order unless an algebraic space explicitly declares otherwise.
+Pythagoras operates inside a clearly declared mathematical setting: values are stable and immutable (they do not mutate during an operation), and symbolic proofs use standard equational logic with zero assumed algebraic laws.
+
+At the algebraic floor, we assume **neither associativity nor commutativity**. General algebraic expressions (`A ★ B`) preserve their exact grouping and order unless an algebraic space explicitly declares otherwise.
 
 Only the bare necessities of logic sit at the floor:
 
@@ -50,12 +52,15 @@ Keeping the floor free of hidden assumptions makes three everyday ideas easy to 
 Sitting directly above the zero-law floor is our **practical default algebraic space** for counting and measurement. Its laws are **declared explicitly**—which means any other space remains free to opt out of them.
 
 ### 1. Grained Quantities
-Finite discrete quantity is fundamental, and every measured quantity carries an explicit indivisible unit, called a **grain** (`a`, `px`, `mm`, `tick`; pure repetition counts use the bare unit `1`). Even zero keeps its grain (`0px` stays `0px`, `0px + 0tick` stays `0px + 0tick`, and bare `0` stays dimensionless `0`). Convertible units within the same family resolve down to their finest shared base grain.
+Finite discrete quantity is fundamental, and every measured quantity carries an explicit indivisible unit, called a **grain** (`a`, `px`, `mm`, `tick`; pure repetition counts use the bare unit `1`). Convertible units within the same family resolve down to their finest shared base grain.
+
+**Absent vs. zero grains:** `1px` means *one pixel, with ticks not present at all* (`tick` is absent). `1px + 0tick` means *one pixel and zero ticks* (`tick` is present, with count zero). That is why `1px != 1px + 0tick`, why `0px` stays `0px`, and why subtracting `4tick - 4tick` gives `0tick` rather than erasing the `tick` unit.
 
 ### 2. Combination (`+`)
-Declared explicitly for amounts (associative, commutative, with cancellation):
+Combination (`+`) is associative and commutative:
 - **Same grain combines directly:** `3a + 4a = 7a`, `0px + 5px = 5px`.
 - **Different grains stay distinct:** `1a + 1b = 1a + 1b`, `0px + 5tick = 0px + 5tick`. They never silently collapse into `2` or drop a unit unless you declare an explicit conversion or combining rule.
+- **Exact cancellation with recorded zeros:** Because recorded zero grains stay intact (`1px != 1px + 0tick`), adding `C` to both sides merges `C`'s units into both sides: `A + C = B + C` cancels `C`'s count while preserving its recorded zero (`A + 0*C = B + 0*C`). Ordinary unrestricted cancellation (`A = B`) holds whenever `A` and `B` share the same recorded units (or when zero-valued grains are dropped to compare counts alone).
 - **Why independent grains cannot collapse into one bare number:** No encoding into a single bare counter (whole, signed, or rational) can preserve both distinctness and ordinary addition across two independent grains `a` and `b`. If `1a` maps to `m` and `1b` maps to `n`, then preserving addition forces `na` and `mb` to both map to `mn` (for example, if `1 apple → 3` and `1 orange → 5`, then `5 apples` and `3 oranges` both collide at `15`). Keeping grains first-class preserves both identity and combination directly.
 - Because `+` lives in this declared space rather than the zero-law floor, other spaces can freely define non-commutative, non-associative, or idempotent operations (`x ⊕ x = x`) without ever colliding with count cancellation.
 
@@ -88,6 +93,6 @@ Every calculation is finite and guaranteed to terminate when each step terminate
 
 ---
 
-**Computation & Verification:** Checking any finite proof against declared laws is always finite and decidable, while each computational domain (grained counts, exact rationals, polynomials, finite fields, packed matrices) pairs its algebraic definition with a fast, terminating, bit-exact execution algorithm on real hardware.
+**Computation & Verification:** Checking any finite proof against declared laws is always finite and decidable, while each computational domain (grained counts, exact rationals, algebraic extensions, and polynomials today; finite fields and packed matrices planned for Layer 3) pairs its algebraic definition with a fast, terminating, bit-exact execution algorithm on real hardware.
 
 **Calculations vs. Symbolic Proofs (Today's Boundary):** Running a calculation (`check 3a + 4a == 7a`) evaluates exact grained arithmetic directly through Layer 1, while checking a proof (`prove ... in "Space"`) verifies purely symbolic steps from that space's declared laws in Layer 0. An abstract space is free to treat names like `3a` or `7a` as opaque symbols with its own rules, so a verified proof in a custom space says only what follows from *that space's* declarations—not what the arithmetic evaluator computes. Connecting evaluated arithmetic directly into Layer 0 via explicit, checkable calculation witnesses is a planned next step.

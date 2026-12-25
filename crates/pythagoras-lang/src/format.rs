@@ -124,7 +124,7 @@ fn render_program(
             }
             Stmt::Proof(decl) => {
                 if let Some(checked) = proofs.get(proof_idx) {
-                    blocks.push(fmt_proof_decl(decl, &checked.proof, expanded));
+                    blocks.push(fmt_proof_decl(decl, checked.proof(), expanded));
                     proof_idx = proof_idx.saturating_add(1);
                 }
                 i = i.saturating_add(1);
@@ -840,8 +840,8 @@ fn fmt_arith(expr: &ArithExpr) -> String {
             digits, factors, ..
         } => format!("{digits}{}", format_unit_factors(factors)),
         ArithExpr::Var { name, .. } => name.clone(),
-        ArithExpr::Pos { inner, .. } => format!("+{}", fmt_child(inner, 5)),
-        ArithExpr::Neg { inner, .. } => format!("-{}", fmt_child(inner, 5)),
+        ArithExpr::Pos { inner, .. } => format!("+{}", fmt_child(inner, 4)),
+        ArithExpr::Neg { inner, .. } => format!("-{}", fmt_child(inner, 4)),
         ArithExpr::Add { left, right, .. } => {
             format!("{} + {}", fmt_child(left, 2), fmt_child(right, 3))
         }

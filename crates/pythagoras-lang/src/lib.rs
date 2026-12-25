@@ -4,12 +4,14 @@
 //! (`pythagoras-arith`) exact grained arithmetic under one clean, float-free syntax.
 
 pub mod ast;
+pub mod builtin_spaces;
 pub mod error;
 pub mod eval;
 pub mod format;
 pub mod lexer;
 pub mod parser;
 
+pub use builtin_spaces::grained_arithmetic_space;
 pub use error::{LangError, LangResult};
 pub use eval::{eval_program, run_source, CheckedProof, RunReport, Session, Value};
 pub use format::{compact_source, expand_source};

@@ -1,13 +1,10 @@
 //! Integration tests for `pythagoras-arith` (Layer 1 Grained Arithmetic).
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use pythagoras_arith::{
-    grained_arithmetic_space, measure, repeat, AlgebraicExt, Amount, ArithErrorCategory, Count,
-    Difference, Direction, GrainTable, Ratio, SignedCount, Unit,
+    measure, repeat, AlgebraicExt, Amount, ArithErrorCategory, Count, Difference, Direction,
+    GrainTable, Ratio, SignedCount, Unit,
 };
-use pythagoras_core::{verify_proof, Expression, Fact, ProofScript, Step};
 
 #[test]
 fn width_free_counts_handle_large_exact_integers_and_reject_decimals() {
@@ -662,101 +659,114 @@ fn bounded_repetition_runs_finite_steps_including_discrete_tick_evolution() {
 }
 
 #[test]
-fn grained_arithmetic_space_verifies_explicit_laws_and_cancellation_in_layer_zero() {
-    let mut space = grained_arithmetic_space().unwrap();
-    space.add_symbol("x", "Amount").unwrap();
-    space.add_symbol("3a", "Amount").unwrap();
-    space.add_symbol("4a", "Amount").unwrap();
+fn domain_zero_laws_and_generalized_cancellation_hold_for_amounts_and_differences() {
+    let bare_zero_amt = Amount::zero();
+    let bare_zero_diff = Difference::zero();
 
-    let va = Expression::var("A");
-    let zero = Expression::symbol("0");
-    let one = Expression::symbol("1");
-    let x = Expression::symbol("x");
-    let three_a = Expression::symbol("3a");
-    let four_a = Expression::symbol("4a");
+    // Generate representative multi-grain Amounts over {px, tick} and {bare, px, tick}.
+    let px = Unit::of("px").unwrap();
+    let tick = Unit::of("tick").unwrap();
+    let z_amt = |a: &Amount| bare_zero_amt.pair(a).unwrap();
+    let z_diff = |d: &Difference| bare_zero_diff.pair(d).unwrap();
 
-    space
-        .add_rule(
-            "given",
-            BTreeMap::new(),
-            Expression::binary("+", x.clone(), three_a.clone()),
-            Expression::binary("+", four_a.clone(), three_a.clone()),
-        )
-        .unwrap();
+    let px_tick = Amount::of(3u64, px.clone()).add(&Amount::of(7u64, tick.clone()));
+    assert_eq!(z_amt(&px_tick).to_string(), "0px + 0tick");
+    assert_eq!(px_tick.add(&z_amt(&px_tick)), px_tick);
+    assert_eq!(z_amt(&px_tick).add(&z_amt(&px_tick)), z_amt(&px_tick));
 
-    let mut script = ProofScript::new("Verify zero identity, distinctness, and cancellation");
-    script.add_var("A", "Amount").unwrap();
+    // Domain inclusion via zero arithmetic: {px} subset of {px, tick}, not vice versa.
+    let z_px = Amount::of(0u64, px.clone());
+    let z_tick = Amount::of(0u64, tick.clone());
+    let z_both = z_px.add(&z_tick);
+    assert_eq!(z_px.add(&z_both), z_both);
+    assert_ne!(z_tick.add(&z_px), z_px);
 
-    let mut bind_a = BTreeMap::new();
-    bind_a.insert("A".into(), va.clone());
+    // Exhaustive check over 2 grains (px, tick) with each grain in {absent, 0, 1} (3^2 - 1 = 8 Amounts)
+    // and {absent, -1, 0, 1} (4^2 - 1 = 15 Differences).
+    let mut amounts = Vec::new();
+    for a in [None, Some(0u64), Some(1u64)] {
+        for b in [None, Some(0u64), Some(1u64)] {
+            if a.is_none() && b.is_none() {
+                continue;
+            }
+            let mut val: Option<Amount> = None;
+            if let Some(ca) = a {
+                let term = Amount::of(ca, px.clone());
+                val = Some(match val {
+                    Some(prev) => prev.add(&term),
+                    None => term,
+                });
+            }
+            if let Some(cb) = b {
+                let term = Amount::of(cb, tick.clone());
+                val = Some(match val {
+                    Some(prev) => prev.add(&term),
+                    None => term,
+                });
+            }
+            amounts.push(val.unwrap());
+        }
+    }
 
-    let s1 = script.push(Step::by_rule("add_zero_right", bind_a.clone()));
-    let s2 = script.push(Step::by_rule("add_zero_left", bind_a));
-    let s3 = script.push(Step::Flip(s2));
-    let s4 = script.push(Step::Chain(s1, s3));
-    let s5 = script.push(Step::by_rule("zero_isnt_one", BTreeMap::new()));
-    let s6 = script.push(Step::by_rule("given", BTreeMap::new()));
-    let mut bind_cancel = BTreeMap::new();
-    bind_cancel.insert("A".into(), x.clone());
-    bind_cancel.insert("B".into(), four_a.clone());
-    bind_cancel.insert("C".into(), three_a);
-    let s7 = script.push(Step::by_rule_because("cancel_add", bind_cancel, vec![s6]));
+    for a in &amounts {
+        let za = z_amt(a);
+        assert_eq!(a.add(&za), *a);
+        assert_eq!(za.add(&za), za);
+        assert_eq!(z_amt(&za), za);
+        for b in &amounts {
+            let zb = z_amt(b);
+            assert_eq!(z_amt(&a.add(b)), za.add(&zb));
+            assert_eq!(z_amt(&a.pair(b).unwrap()), za.pair(&zb).unwrap());
+            let a_subset_b = a.terms().keys().all(|k| b.terms().contains_key(k));
+            assert_eq!(za.add(&zb) == zb, a_subset_b);
+            for c in &amounts {
+                let zc = z_amt(c);
+                // Generalized cancellation: A + C == B + C  <=>  A + 0*C == B + 0*C
+                assert_eq!(a.add(c) == b.add(c), a.add(&zc) == b.add(&zc));
+            }
+        }
+    }
 
-    // Prove 1 + 1 != 0 (blocking mod-2 collapse) via no_cancel_to_zero + ProveDistinct.
-    let one_plus_one = Expression::binary("+", one.clone(), one.clone());
-    let mut bind_no_zero = BTreeMap::new();
-    bind_no_zero.insert("A".into(), one.clone());
-    bind_no_zero.insert("B".into(), one.clone());
-    let s8 = script.push(Step::ProveDistinct {
-        left: one_plus_one.clone(),
-        right: zero.clone(),
-        steps: vec![
-            // step 1: 1 = 0  (from temporary assumption step 0: 1 + 1 = 0)
-            Step::by_rule_because("no_cancel_to_zero", bind_no_zero, vec![0]),
-            // step 2: 0 != 1
-            Step::by_rule("zero_isnt_one", BTreeMap::new()),
-            // step 3: contradiction
-            Step::Contradiction {
-                equal_step: 1,
-                distinct_step: 2,
-            },
-        ],
-    });
+    let mut diffs = Vec::new();
+    for a in [None, Some(-1i64), Some(0i64), Some(1i64)] {
+        for b in [None, Some(-1i64), Some(0i64), Some(1i64)] {
+            if a.is_none() && b.is_none() {
+                continue;
+            }
+            let mut val: Option<Difference> = None;
+            if let Some(ca) = a {
+                let term = Difference::of(ca, px.clone());
+                val = Some(match val {
+                    Some(prev) => prev.add(&term),
+                    None => term,
+                });
+            }
+            if let Some(cb) = b {
+                let term = Difference::of(cb, tick.clone());
+                val = Some(match val {
+                    Some(prev) => prev.add(&term),
+                    None => term,
+                });
+            }
+            diffs.push(val.unwrap());
+        }
+    }
 
-    let verified = verify_proof(&space, &script).unwrap();
-    assert!(!verified.has_contradiction());
-    assert_eq!(
-        verified.fact(s4),
-        Some(&Fact::Equal {
-            left: Expression::binary("+", va.clone(), zero.clone()),
-            right: Expression::binary("+", zero.clone(), va),
-            kind: "Amount".into(),
-        })
-    );
-    assert_eq!(
-        verified.fact(s5),
-        Some(&Fact::Distinct {
-            left: zero.clone(),
-            right: one,
-            kind: "Amount".into()
-        })
-    );
-    assert_eq!(
-        verified.fact(s7),
-        Some(&Fact::Equal {
-            left: x,
-            right: four_a,
-            kind: "Amount".into()
-        })
-    );
-    assert_eq!(
-        verified.fact(s8),
-        Some(&Fact::Distinct {
-            left: one_plus_one,
-            right: zero,
-            kind: "Amount".into()
-        })
-    );
+    for a in &diffs {
+        let za = z_diff(a);
+        assert_eq!(a.sub(a), za);
+        assert_eq!(a.add(&za), *a);
+        for b in &diffs {
+            let zb = z_diff(b);
+            assert_eq!(z_diff(&a.add(b)), za.add(&zb));
+            assert_eq!(z_diff(&a.pair(b).unwrap()), za.pair(&zb).unwrap());
+            assert_eq!(a.add(b).sub(b), a.add(&zb));
+            for c in &diffs {
+                let zc = z_diff(c);
+                assert_eq!(a.add(c) == b.add(c), a.add(&zc) == b.add(&zc));
+            }
+        }
+    }
 }
 
 #[test]

@@ -204,7 +204,7 @@ fn main() -> ExitCode {
                             println!("{line}");
                         }
                         for checked in &report.proofs {
-                            println!("{}", checked.proof.render());
+                            println!("{}", checked.render());
                         }
                     }
                     let conflicts = report.contradiction_count();
