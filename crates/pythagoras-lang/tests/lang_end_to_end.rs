@@ -1779,6 +1779,17 @@ fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
         run_source("check (1/2) * 1px + (2/3) * 1tick < (1/4) * 1px + (3/4) * 1tick\n").is_err()
     );
 
+    // Multi-term Amount / Difference mix error hints emit valid, runnable `.ptg` syntax.
+    let mix_err = run_source("show (3a + 233e + 22) - ((+4t) - (+4e))\n")
+        .unwrap_err()
+        .to_string();
+    let suggested = mix_err.split('`').nth(1).unwrap();
+    assert_eq!(suggested, "+(22 + 3a + 233e) - ((-4e) + (+4t))");
+    assert_eq!(
+        run_source(&format!("show {suggested}\n")).unwrap().outputs,
+        vec!["+22 + 3a + 237e - 4t"]
+    );
+
     // Expand + compact round-trip cleanly (including `combine` annotations).
     let expanded = expand_source(src).unwrap();
     assert!(expanded.contains("combined to common denominator"));

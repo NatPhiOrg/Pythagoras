@@ -2163,7 +2163,11 @@ fn apply_add(line: usize, left: Value, right: Value) -> LangResult<Value> {
             if a.len() != b.len() {
                 return Err(LangError::at(
                     line,
-                    format!("Cannot add lists of different lengths ({} and {}).", a.len(), b.len()),
+                    format!(
+                        "Cannot add lists of different lengths ({} and {}).",
+                        a.len(),
+                        b.len()
+                    ),
                 ));
             }
             let mut out = Vec::with_capacity(a.len());
@@ -2172,18 +2176,26 @@ fn apply_add(line: usize, left: Value, right: Value) -> LangResult<Value> {
             }
             make_list(line, out)
         }
-        (Value::Difference(d), Value::Amount(a)) => Err(LangError::at(
-            line,
-            format!(
-                "Cannot mix signed difference ({d}) with non-negative amount ({a}): use `apply ({d}) to ({a})` for an amount, or `({d}) + (+{a})` for a signed difference."
-            ),
-        )),
-        (Value::Amount(a), Value::Difference(d)) => Err(LangError::at(
-            line,
-            format!(
-                "Cannot mix non-negative amount ({a}) with signed difference ({d}): use `apply ({d}) to ({a})` for an amount, or `(+{a}) + ({d})` for a signed difference."
-            ),
-        )),
+        (Value::Difference(d), Value::Amount(a)) => {
+            let a_hint = fmt_amount_as_diff_hint(&a);
+            let d_hint = fmt_diff_expr_hint(&d);
+            Err(LangError::at(
+                line,
+                format!(
+                    "Cannot mix signed difference ({d}) with non-negative amount ({a}): use `apply {d_hint} to ({a})` for an amount, or `{d_hint} + {a_hint}` for a signed difference."
+                ),
+            ))
+        }
+        (Value::Amount(a), Value::Difference(d)) => {
+            let a_hint = fmt_amount_as_diff_hint(&a);
+            let d_hint = fmt_diff_expr_hint(&d);
+            Err(LangError::at(
+                line,
+                format!(
+                    "Cannot mix non-negative amount ({a}) with signed difference ({d}): use `apply {d_hint} to ({a})` for an amount, or `{a_hint} + {d_hint}` for a signed difference."
+                ),
+            ))
+        }
         (a, b) => Err(LangError::at(line, format!("Cannot add ({a}) and ({b})."))),
     }
 }
@@ -2237,23 +2249,59 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
             }
             make_list(line, out)
         }
-        (Value::Difference(d), Value::Amount(a)) => Err(LangError::at(
-            line,
-            format!(
-                "Cannot subtract non-negative amount ({a}) from signed difference ({d}): write `({d}) - (+{a})` for a signed difference."
-            ),
-        )),
-        (Value::Amount(a), Value::Difference(d)) => Err(LangError::at(
-            line,
-            format!(
-                "Cannot subtract signed difference ({d}) from non-negative amount ({a}): write `(+{a}) - ({d})` for a signed difference."
-            ),
-        )),
+        (Value::Difference(d), Value::Amount(a)) => {
+            let a_hint = fmt_amount_as_diff_hint(&a);
+            let d_hint = fmt_diff_expr_hint(&d);
+            Err(LangError::at(
+                line,
+                format!(
+                    "Cannot subtract non-negative amount ({a}) from signed difference ({d}): write `{d_hint} - {a_hint}` for a signed difference."
+                ),
+            ))
+        }
+        (Value::Amount(a), Value::Difference(d)) => {
+            let a_hint = fmt_amount_as_diff_hint(&a);
+            let d_hint = fmt_diff_expr_hint(&d);
+            Err(LangError::at(
+                line,
+                format!(
+                    "Cannot subtract signed difference ({d}) from non-negative amount ({a}): write `{a_hint} - {d_hint}` for a signed difference."
+                ),
+            ))
+        }
         (a, b) => Err(LangError::at(
             line,
             format!("Cannot subtract ({b}) from ({a})."),
         )),
     }
+}
+
+fn fmt_amount_as_diff_hint(a: &Amount) -> String {
+    if a.terms().len() <= 1 {
+        format!("(+{a})")
+    } else {
+        format!("+({a})")
+    }
+}
+
+fn fmt_diff_expr_hint(d: &Difference) -> String {
+    if d.terms().len() <= 1 {
+        return format!("({d})");
+    }
+    let parts: Vec<String> = d
+        .terms()
+        .iter()
+        .map(|(unit, count)| {
+            let sign = if count.is_negative() { "-" } else { "+" };
+            let mag = count.magnitude();
+            if unit.is_bare() {
+                format!("({sign}{mag})")
+            } else {
+                format!("({sign}{mag}{unit})")
+            }
+        })
+        .collect();
+    format!("({})", parts.join(" + "))
 }
 
 fn apply_mul(line: usize, left: Value, right: Value) -> LangResult<Value> {
