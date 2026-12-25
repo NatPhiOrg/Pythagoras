@@ -988,6 +988,28 @@ fn domain_zero_laws_and_generalized_cancellation_hold_for_amounts_and_difference
 }
 
 #[test]
+fn ratio_between_and_divide_enforce_term_limit() {
+    let x = Unit::of("x").unwrap();
+    let mut big = Amount::bare(1u64);
+    for k in 0u32..17 {
+        let exp = 1u32.checked_shl(k).unwrap();
+        let factor = Amount::bare(1u64).add(&Amount::of(1u64, x.pow(exp).unwrap()));
+        big = big.pair(&factor).unwrap();
+    }
+    assert_eq!(big.terms().len(), 131_072);
+
+    let between_err = Ratio::between(big.clone(), Amount::bare(2u64)).unwrap_err();
+    assert_eq!(between_err.category, ArithErrorCategory::InvalidInput);
+    assert!(between_err.to_string().contains("100000"));
+
+    let divide_err = Ratio::from_quantity(big)
+        .divide(&Ratio::from_quantity(Amount::bare(2u64)))
+        .unwrap_err();
+    assert_eq!(divide_err.category, ArithErrorCategory::InvalidInput);
+    assert!(divide_err.to_string().contains("100000"));
+}
+
+#[test]
 fn arith_source_contains_zero_float_types() {
     let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in std::fs::read_dir(&src_dir).unwrap() {

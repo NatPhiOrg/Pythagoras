@@ -1801,7 +1801,11 @@ fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
     // Failing `check ==` on proportionally equal ratios gives a helpful hint.
     let prop_hint = run_source("check 1/2 + 1/3 == 5/6\n").unwrap_err();
     assert!(prop_hint.to_string().contains("same_proportion"));
-    assert!(prop_hint.to_string().contains("combine"));
+    assert!(prop_hint.to_string().contains("check"));
+    assert!(!prop_hint.to_string().contains("combine"));
+    let single_prop_hint = run_source("check 3/5 == 9/15\n").unwrap_err();
+    assert!(single_prop_hint.to_string().contains("same_proportion"));
+    assert!(!single_prop_hint.to_string().contains("combine"));
 
     // `combine` is reserved as a keyword.
     assert!(run_source("let combine = 1\n")
@@ -1901,6 +1905,180 @@ fn rational_square_laws_work_end_to_end_and_reject_invalid_cases() {
         vec!["defined h with h^2 = 3/4"]
     );
     assert_eq!(repl.eval_input("h * h").unwrap(), vec!["= 3/4 + 0*h"]);
+}
+
+#[test]
+fn diagnostics_cli_help_topics_and_howto_examples_verify_cleanly() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    // 1. Glued-extension diagnostics only suggest `(digits * name)` for plain single-factor literals.
+    let exp_err = run_source("define dx as dx^2 = 0\nshow 1dx^2\n")
+        .unwrap_err()
+        .to_string();
+    assert!(exp_err.contains("dx^2 = 0"));
+    assert!(!exp_err.contains("(1 * dx)"));
+
+    let mixed_err = run_source("define dx as dx^2 = 0\nshow 2px·dx\n")
+        .unwrap_err()
+        .to_string();
+    assert!(mixed_err.contains("dx^2 = 0"));
+    assert!(!mixed_err.contains("(2 * dx)"));
+
+    let fn_plain_err = run_source("define h as h^2 = 3/4\ndefine g(x) = x / 2h\n")
+        .unwrap_err()
+        .to_string();
+    assert!(fn_plain_err.contains("(2 * h)"));
+
+    let fn_exp_err = run_source("define dx as dx^2 = 0\ndefine g(x) = x + 1dx^2\n")
+        .unwrap_err()
+        .to_string();
+    assert!(fn_exp_err.contains("dx^2 = 0"));
+    assert!(!fn_exp_err.contains("(1 * dx)"));
+
+    // 2. Multi-term division trace must not report a misleading single-term common factor.
+    let multi_div_exp = expand_source("let m = (1/2 + 1/6) / 1\n").unwrap();
+    assert!(!multi_div_exp.contains("common factor:"));
+    let single_div_exp = expand_source("let s = 6 / 10\n").unwrap();
+    assert!(single_div_exp.contains("unreduced, common factor: 2"));
+
+    // 3. CLI `--help`, REPL `help <topic>` dispatch, and running every topic's examples.
+    let bin = env!("CARGO_BIN_EXE_ptg");
+    let help_flag = Command::new(bin).arg("--help").output().unwrap();
+    assert!(help_flag.status.success());
+    let help_flag_out = String::from_utf8(help_flag.stdout).unwrap();
+    assert!(help_flag_out.contains("help <topic>"));
+
+    let run_repl_stdin = |input: &str| -> (bool, String, String) {
+        let mut child = Command::new(bin)
+            .arg("repl")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(input.as_bytes()).unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.success(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+
+    // `let help = 5` followed by `help + 1` must evaluate as arithmetic, not `help` lookup.
+    let (ok, stdout, stderr) = run_repl_stdin("let help = 5\nhelp + 1\nquit\n");
+    assert!(ok, "stderr: {stderr}");
+    assert!(stderr.is_empty(), "stderr: {stderr}");
+    assert!(stdout.contains("= 6"), "stdout: {stdout}");
+
+    // `help` lists all 7 topics including `help calculus`.
+    let (ok, stdout, stderr) = run_repl_stdin("help\nquit\n");
+    assert!(ok && stderr.is_empty(), "stderr: {stderr}");
+    for topic in [
+        "help grains",
+        "help ratios",
+        "help calculus",
+        "help algebra",
+        "help lists",
+        "help proofs",
+        "help spaces",
+    ] {
+        assert!(stdout.contains(topic), "missing {topic} in:\n{stdout}");
+    }
+
+    // Extract runnable code lines from every `help <topic>` and execute them in a fresh REPL.
+    for topic in [
+        "grains", "ratios", "calculus", "algebra", "lists", "proofs", "spaces",
+    ] {
+        let (ok, help_out, help_err) = run_repl_stdin(&format!("help {topic}\nquit\n"));
+        assert!(ok && help_err.is_empty(), "help {topic} stderr: {help_err}");
+
+        let mut script = String::new();
+        let mut in_body = false;
+        for line in help_out.lines() {
+            if let Some(after_prompt) = line.strip_prefix("ptg> ") {
+                if after_prompt.is_empty() {
+                    continue;
+                }
+                in_body = true;
+                continue;
+            }
+            if !in_body {
+                continue;
+            }
+            if line.starts_with("Built-in arithmetic spaces:")
+                || line.starts_with("Proof step reasons:")
+            {
+                break;
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            script.push_str(line);
+            script.push('\n');
+        }
+        assert!(
+            !script.trim().is_empty(),
+            "no runnable lines extracted for help {topic}:\n{help_out}"
+        );
+        script.push_str("quit\n");
+
+        let (ok, run_out, run_err) = run_repl_stdin(&script);
+        assert!(
+            ok && run_err.is_empty(),
+            "help {topic} lines failed in fresh REPL!\nScript:\n{script}\nStdout:\n{run_out}\nStderr:\n{run_err}"
+        );
+    }
+
+    // 4. Every fenced ```ptg block in docs/HOWTO.md must verify cleanly with zero contradictions.
+    let howto_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("docs")
+        .join("HOWTO.md");
+    let howto = fs::read_to_string(&howto_path).unwrap();
+    let mut blocks = Vec::new();
+    let mut current: Option<String> = None;
+    for line in howto.lines() {
+        if line.trim() == "```ptg" {
+            current = Some(String::new());
+        } else if line.trim() == "```" {
+            if let Some(buf) = current.take() {
+                blocks.push(buf);
+            }
+        } else if let Some(buf) = current.as_mut() {
+            buf.push_str(line);
+            buf.push('\n');
+        }
+    }
+    assert!(
+        blocks.len() >= 8,
+        "expected >= 8 runnable ptg blocks in docs/HOWTO.md, found {}",
+        blocks.len()
+    );
+    for (idx, block) in blocks.iter().enumerate() {
+        let res = run_source(block);
+        assert!(
+            res.is_ok(),
+            "docs/HOWTO.md ptg block #{} failed: {:?}\n{block}",
+            idx.saturating_add(1),
+            res.err()
+        );
+        let report = res.unwrap();
+        assert_eq!(
+            report.contradiction_count(),
+            0,
+            "docs/HOWTO.md ptg block #{} had unexpected contradiction",
+            idx.saturating_add(1)
+        );
+    }
 }
 
 #[test]

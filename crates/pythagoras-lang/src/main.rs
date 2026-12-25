@@ -20,6 +20,10 @@ fn print_usage() {
     );
     println!("  ptg compact <file.ptg>  Verify and print terse machine-compact code/proofs");
     println!("  ptg --help              Show this help message");
+    println!();
+    println!(
+        "Inside `ptg>`, type `help` or `help <topic>` (grains, ratios, calculus, algebra, lists, proofs, spaces)."
+    );
 }
 
 fn brace_balance(text: &str) -> (i64, bool) {
@@ -118,8 +122,9 @@ fn print_help(topic: Option<&str>) {
             println!(
                 "  help ratios    Unreduced ratios, scale-invariance (`combine`, `simplify`, `cancel`)"
             );
+            println!("  help calculus  Exact polynomial & first-order calculus (`dx^2 = 0`, `1h`)");
             println!(
-                "  help algebra   Functions, exact √2 / i / rational squares (`h^2 = 3/4`), calculus"
+                "  help algebra   Functions and exact √2 / i / rational squares (`k^2 = 3/4`)"
             );
             println!(
                 "  help lists     0-based lists, ranges (`0 to 4`), `map`, `zip`, `repeat`, `if`"
@@ -145,53 +150,69 @@ fn print_help(topic: Option<&str>) {
             println!(
                 "  measure 47mm by 10mm             # 4 step(s) of (10mm) with (7mm) leftover"
             );
-            println!("  grains {{                         # unit table (put before arithmetic)");
-            println!("    base px");
-            println!("    1mm = 1000px");
-            println!("  }}");
+            println!();
+            println!("  # Unit conversion table (put at the top of a fresh file or session):");
+            println!("  #   grains {{");
+            println!("  #     base px");
+            println!("  #     1mm = 1000px");
+            println!("  #   }}");
         }
         Some("ratio" | "ratios") => {
             println!("Unreduced Ratios & Scale-Invariance:");
             println!(
-                "  1/3 + 2/4                        # 1/3 + 2/4 (no silent scaling up or down)"
+                "  let r = 1/3 + 2/4                # 1/3 + 2/4 (no silent scaling up or down)"
+            );
+            println!(
+                "  combine r                        # 10/12  (align onto least common denominator)"
+            );
+            println!(
+                "  simplify r                       # 5/6    (combine + reduce to lowest terms)"
             );
             println!(
                 "  33x + 14y + 33/4q                # plain quantities stay plain; no fake `/1`"
             );
             println!(
-                "  combine (1/3 + 2/4)              # 10/12  (align onto least common denominator)"
+                "  42/3y                            # 42/3y  (`y` in denominator; `(42/3) * 1y` puts `y` on top)"
+            );
+            println!("  cancel 1mm in (20mm / 40mm)      # 20/40  (explicit unit cancellation)");
+            println!("  cancel 10tick in ((47px / 10tick) * 10tick)  # 47px/1");
+            println!(
+                "  check same_proportion(r, 5/6)    # compare proportions (use inside `check` or `if`)"
             );
             println!(
-                "  simplify (1/3 + 2/4)             # 5/6    (combine + reduce to lowest terms)"
-            );
-            println!("  simplify (6/10)                  # 3/5    (explicit downward reduction)");
-            println!(
-                "  cancel 10tick in ((47px / 10tick) * 10tick)  # 47px/1 (explicit unit cancel)"
-            );
-            println!(
-                "  check same_proportion(3/5, 9/15) # compare proportions without altering records"
-            );
-            println!(
-                "  direction (1/2 - 2/4)            # same   (exact rational zero, keeps records)"
+                "  direction (1/2 - 2/4)            # same   (exact zero proportion; records stay intact)"
             );
         }
-        Some("algebra" | "calculus" | "ext" | "extensions") => {
-            println!("Functions, Paired Numbers (√2, i, h^2 = p/q) & Calculus:");
-            println!("  define f(x) = (1/2) * x * x + (1/3) * x + 1/7");
+        Some("calculus" | "calc") => {
+            println!("Calculus Without Limits (exact slope & full polynomial expansion):");
+            println!("  define f(x) = x * x");
+            println!("  f(5) - f(4)                      # +9  (actual 1-step jump from 4 to 5)");
             println!(
-                "  f(4 + 1dx)                       # lossless polynomial calculus (grain `1dx`)"
+                "  f(4 + 1h)                        # 16 + 8h + 1h^2  (exact value, slope, and h^2 term)"
             );
-            println!("  simplify f(4 + 1dx)              # 199/21 + 13dx/3 + 1dx^2/2");
-            println!("  # Or in a fresh session/file, choose first-order truncation (`dx^2 = 0`):");
-            println!("  define dx as dx^2 = 0            # algebraic calculus without limits");
-            println!("  f(4 + dx)                        # 199/21 + 13/3*dx (exact derivative)");
-            println!("  define t as t^2 = 2              # exact √2: (3 + 2 * t) * (3 - 2 * t)");
             println!(
-                "  define i as i^2 = -1             # exact complex: (3 + 2 * i) * (1 - 4 * i)"
+                "  define dx as dx^2 = 0            # 2-slot paired number: discard dx^2 and higher"
             );
-            println!("  define h as h^2 = 3/4            # exact rational square: 1 / (1/2 + h)");
+            println!(
+                "  f(4 + dx)                        # 16 + 8*dx  (value + exact derivative, zero limits)"
+            );
+            println!("  base of f(4 + dx)                # 16/1  (value at 4)");
+            println!("  dx of f(4 + dx)                  # 8/1   (exact slope at 4)");
+        }
+        Some("algebra" | "ext" | "extensions") => {
+            println!("Functions & Exact Paired Numbers (√2, i, rational squares):");
+            println!("  define sq(x) = x * x");
+            println!("  sq(5)                            # 25");
+            println!(
+                "  define t as t^2 = 2              # exact √2 (formal root; no sign assumed)"
+            );
+            println!("  (3 + 2 * t) * (3 - 2 * t)        # 1 + 0*t");
+            println!("  define i as i^2 = -1             # exact complex arithmetic");
+            println!("  (3 + 2 * i) * (1 - 4 * i)        # 11 - 10*i");
             println!("  base of (3 + 2 * i)              # 3/1  (and `i of z` reads the `i` part)");
-            println!("  Note: write `2 * i` or `(2 * h)`, not glued `2i` / `2h`.");
+            println!("  define k as k^2 = 3/4            # exact rational square");
+            println!("  1 / (1/2 + k)                    # -1 + 2*k");
+            println!("  # Note: write `2 * i` or `1 / (2 * k)`, never glued `2i` / `2k`.");
         }
         Some("list" | "lists") => {
             println!("0-Based Lists, Ranges, Loops & Conditionals:");
@@ -200,9 +221,9 @@ fn print_help(topic: Option<&str>) {
             println!("  v[0]                             # 0  (0-based indexing)");
             println!("  count of v                       # 5  (also `indices of v`, `sum of v`)");
             println!("  map [1, 2, 3] with x -> x * x    # [1, 4, 9]");
-            println!("  zip [1px, 2px], [3px, 4px] with (a, b) -> a + b");
-            println!("  repeat 5 times from 0mm with x -> x + 10mm");
-            println!("  if 3a < 4a then 1 else 0         # pure conditional");
+            println!("  zip [1px, 2px], [3px, 4px] with (a, b) -> a + b  # [4px, 6px]");
+            println!("  repeat 5 times from 0mm with x -> x + 10mm       # 50mm");
+            println!("  if 3a < 4a then 1 else 0         # 1  (pure conditional)");
         }
         Some("proof" | "proofs") => {
             println!(
@@ -228,40 +249,37 @@ fn print_help(topic: Option<&str>) {
                 "  by chain (<m>, <n>)                   transitivity (A = B, B = C -> A = C)"
             );
             println!("  by replace <op> (<n1>, ...)           congruence inside an operation");
-            println!("  by tree                               distinct syntax trees");
+            println!(
+                "  by tree                               distinct syntax trees (`has different structure from`)"
+            );
             println!(
                 "  by <rule> (A = ..., B = ...)          apply a space rule (add `because of <n>`)"
             );
             println!(
-                "  by arithmetic                         verify concrete Amount step in GRA/RZA"
+                "  by arithmetic                         verify concrete Amount `+`/`*` step in GRA/RZA"
             );
             println!("  by contradiction assuming L = R {{..}}  prove L != R using `by conflict on (..)`");
         }
         Some("space" | "spaces") => {
             println!("Declaring Custom Spaces (zero algebraic laws assumed unless declared):");
-            println!("  space \"Solver\" starts with \"GRA\" {{");
+            println!("  space \"Flip\" {{");
+            println!("    kind Path, State");
             println!("    symbols:");
-            println!("      x : Amount");
-            println!("    rule given: x + 3 = 10");
+            println!("      a, b : Path");
+            println!("    op infix then : (Path, Path) -> Path");
+            println!("    op call effect : (Path) -> State");
+            println!("    distinct diff_order: (a then b) != (b then a)");
+            println!("    rule same_state: effect(a then b) = effect(b then a)");
             println!("  }}");
             println!();
-            println!("Items inside `space \"Name\" {{ ... }}`:");
-            println!("  kind Path                             declare a new kind");
             println!(
-                "  symbols:                              declare named constants (grouped by kind)"
+                "  # Or inherit arithmetic laws with `space \"Solver\" starts with \"GRA\" {{ ... }}`"
             );
-            println!("    a, b : Path");
-            println!(
-                "  op infix then : (Path, Path) -> Path  declare `infix`, `prefix`, or `call` op"
-            );
-            println!("  rule r (A: Path): A then A = A        declare an equality law (or `if ... then ...`)");
-            println!("  distinct d: a != b                    declare a distinctness axiom");
-            println!();
-            println!("See `docs/HOWTO.md` and `examples/*.ptg` for full runnable files.");
+            println!("  # (or \"RZA\"). See `docs/HOWTO.md` and `examples/*.ptg` for full files.");
         }
         Some(other) => {
             println!("Unknown help topic \"{other}\".");
-            println!("Available topics: grains, ratios, algebra, lists, proofs, spaces (or just `help`).");
+            println!("Available topics: grains, ratios, calculus, algebra, lists, proofs, spaces (or just `help`).");
         }
     }
 }
@@ -316,9 +334,13 @@ fn run_repl() -> ExitCode {
                 print_help(None);
                 continue;
             }
-            if let Some(topic) = trimmed.strip_prefix("help ") {
-                print_help(Some(topic));
-                continue;
+            if let Some(rest) = trimmed.strip_prefix("help ") {
+                let topic = rest.trim();
+                if !topic.is_empty() && topic.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    print_help(Some(topic));
+                    continue;
+                }
             }
         }
 

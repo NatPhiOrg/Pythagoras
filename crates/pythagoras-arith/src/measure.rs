@@ -316,6 +316,14 @@ impl Ratio {
                 format!("Ratio denominator ({denominator}) must be a single-grain quantity."),
             ));
         };
+        if numerator.terms().len() > MAX_RATIO_TERMS {
+            return Err(ArithError::new(
+                ArithErrorCategory::InvalidInput,
+                format!(
+                    "Ratio exceeded the limit of {MAX_RATIO_TERMS} distinct terms (use `combine` or `simplify` when terms share units with different denominators)."
+                ),
+            ));
+        }
         let mut terms = BTreeMap::new();
         for (num_unit, num_count) in numerator.terms() {
             terms.insert(
@@ -538,7 +546,7 @@ impl Ratio {
                         return Err(ArithError::new(
                             ArithErrorCategory::InvalidInput,
                             format!(
-                                "Ratio multiplication exceeded the limit of {MAX_RATIO_TERMS} distinct terms. Use `combine` or `simplify` to collapse denominators first."
+                                "Ratio multiplication exceeded the limit of {MAX_RATIO_TERMS} distinct terms (use `combine` or `simplify` when terms share units with different denominators)."
                             ),
                         ));
                     }
@@ -593,6 +601,14 @@ impl Ratio {
             if let Some(existing) = terms.get_mut(&key) {
                 *existing = existing.add(&num);
             } else {
+                if terms.len() >= MAX_RATIO_TERMS {
+                    return Err(ArithError::new(
+                        ArithErrorCategory::InvalidInput,
+                        format!(
+                            "Ratio division exceeded the limit of {MAX_RATIO_TERMS} distinct terms (use `combine` or `simplify` when terms share units with different denominators)."
+                        ),
+                    ));
+                }
                 terms.insert(key, num);
             }
         }

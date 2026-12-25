@@ -772,17 +772,7 @@ impl Env {
                 digits,
                 factors,
             } => {
-                for (name, _) in factors {
-                    if let Some(law) = self.extensions.get(name) {
-                        return Err(LangError::at(
-                            *line,
-                            format!(
-                                "\"{name}\" is an algebraic extension ({name}^2 = {law}), not a physical grain. Write `{digits} * {name}` instead of `{digits}{}`.",
-                                format_unit_factors(factors),
-                            ),
-                        ));
-                    }
-                }
+                self.check_extension_grain_collision(*line, digits, factors)?;
                 let mut unit = Unit::bare();
                 for (name, exp) in factors {
                     let single = Unit::of(name)
@@ -957,7 +947,7 @@ impl Env {
                         Ok((
                             false,
                             format!(
-                                "({l}) does not equal ({r}) as stored records (they share the same proportion — use `same_proportion(...)`, `combine`, or `simplify` for scale-invariant comparison)"
+                                "({l}) does not equal ({r}) as stored records (they share the same proportion — use `same_proportion(...)` inside `check` or `if` for proportional comparison)"
                             ),
                         ))
                     } else {
@@ -1164,9 +1154,13 @@ impl Env {
             ArithExpr::Div { .. } => {
                 let val = self.eval_arith(expr)?;
                 let note = if let Value::Ratio(r) = &val {
-                    let (_, factor) = r.simplify();
-                    if factor > Count::one() {
-                        format!("= {r} (unreduced, common factor: {factor})")
+                    if r.single_term().is_some() {
+                        let (_, factor) = r.simplify();
+                        if factor > Count::one() {
+                            format!("= {r} (unreduced, common factor: {factor})")
+                        } else {
+                            format!("= {r}")
+                        }
                     } else {
                         format!("= {r}")
                     }
@@ -1365,23 +1359,41 @@ impl Env {
         }
     }
 
+    fn check_extension_grain_collision(
+        &self,
+        line: usize,
+        digits: &str,
+        factors: &[(String, u32)],
+    ) -> LangResult<()> {
+        for (name, _) in factors {
+            if let Some(law) = self.extensions.get(name) {
+                let raw = format!("{digits}{}", format_unit_factors(factors));
+                let is_plain_single = factors.len() == 1 && matches!(factors.first(), Some((_, 1)));
+                let guidance = if is_plain_single {
+                    format!("Write `({digits} * {name})` instead of `{raw}`.")
+                } else {
+                    format!(
+                        "Keep physical grains separate from \"{name}\" and write explicit multiplication (such as `{name} * {name}`) instead of `{raw}`."
+                    )
+                };
+                return Err(LangError::at(
+                    line,
+                    format!(
+                        "\"{name}\" is an algebraic extension ({name}^2 = {law}), not a physical grain. {guidance}"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn eval_grained(
         &self,
         line: usize,
         digits: &str,
         factors: &[(String, u32)],
     ) -> LangResult<Value> {
-        for (name, _) in factors {
-            if let Some(law) = self.extensions.get(name) {
-                return Err(LangError::at(
-                    line,
-                    format!(
-                        "\"{name}\" is an algebraic extension ({name}^2 = {law}), not a physical grain. Write `({digits} * {name})` instead of `{digits}{}`.",
-                        format_unit_factors(factors),
-                    ),
-                ));
-            }
-        }
+        self.check_extension_grain_collision(line, digits, factors)?;
         let count = Count::parse(digits).map_err(|e| LangError::at(line, e.message))?;
         let mut unit = Unit::bare();
         for (name, exp) in factors {
@@ -2138,7 +2150,7 @@ fn check_ratio_terms(line: usize, r: Ratio) -> LangResult<Value> {
         return Err(LangError::at(
             line,
             format!(
-                "Ratio exceeded the limit of {MAX_RATIO_TERMS} distinct terms. Use `combine` or `simplify` to collapse denominators first."
+                "Ratio exceeded the limit of {MAX_RATIO_TERMS} distinct terms (use `combine` or `simplify` when terms share units with different denominators)."
             ),
         ));
     }

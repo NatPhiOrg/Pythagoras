@@ -6,6 +6,8 @@ Users intentionally specify what operations and laws are permitted (for example,
 
 It is a non-standard framework that approaches mathematical foundations differently from Peano Arithmetic or Primitive Recursive Arithmetic: rather than building numbers from unary successor chains (`0, S(0), S(S(0))`) or treating measured quantities as bare dimensionless tallies, Pythagoras puts **general zero-law discrete algebra** at the floor and **demands explicit units (grains)** for every measured quantity.
 
+> **New to Pythagoras?** Start with the step-by-step guide in [`docs/HOWTO.md`](docs/HOWTO.md), or read the full specification in [`docs/SPEC.md`](docs/SPEC.md).
+
 ---
 
 ## The Mathematical Scope of Grained Integers and Algebra
