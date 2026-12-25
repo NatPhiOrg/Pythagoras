@@ -2178,21 +2178,23 @@ fn apply_add(line: usize, left: Value, right: Value) -> LangResult<Value> {
         }
         (Value::Difference(d), Value::Amount(a)) => {
             let a_hint = fmt_amount_as_diff_hint(&a);
+            let a_target = fmt_amount_target_hint(&a);
             let d_hint = fmt_diff_expr_hint(&d);
             Err(LangError::at(
                 line,
                 format!(
-                    "Cannot mix signed difference ({d}) with non-negative amount ({a}): use `apply {d_hint} to ({a})` for an amount, or `{d_hint} + {a_hint}` for a signed difference."
+                    "Cannot mix signed difference ({d}) with non-negative amount ({a}): subtraction (-) and unary +/- produce signed differences, which stay separate from non-negative amounts. Use `apply {d_hint} to {a_target}` to shift the amount, or `{d_hint} + {a_hint}` to combine as differences."
                 ),
             ))
         }
         (Value::Amount(a), Value::Difference(d)) => {
             let a_hint = fmt_amount_as_diff_hint(&a);
+            let a_target = fmt_amount_target_hint(&a);
             let d_hint = fmt_diff_expr_hint(&d);
             Err(LangError::at(
                 line,
                 format!(
-                    "Cannot mix non-negative amount ({a}) with signed difference ({d}): use `apply {d_hint} to ({a})` for an amount, or `{a_hint} + {d_hint}` for a signed difference."
+                    "Cannot mix non-negative amount ({a}) with signed difference ({d}): subtraction (-) and unary +/- produce signed differences, which stay separate from non-negative amounts. Use `apply {d_hint} to {a_target}` to shift the amount, or `{a_hint} + {d_hint}` to combine as differences."
                 ),
             ))
         }
@@ -2255,7 +2257,7 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
             Err(LangError::at(
                 line,
                 format!(
-                    "Cannot subtract non-negative amount ({a}) from signed difference ({d}): write `{d_hint} - {a_hint}` for a signed difference."
+                    "Cannot subtract non-negative amount ({a}) from signed difference ({d}): subtraction (-) and unary +/- produce signed differences, which stay separate from non-negative amounts. Convert the amount with unary '+' first: `{d_hint} - {a_hint}`."
                 ),
             ))
         }
@@ -2265,7 +2267,7 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
             Err(LangError::at(
                 line,
                 format!(
-                    "Cannot subtract signed difference ({d}) from non-negative amount ({a}): write `{a_hint} - {d_hint}` for a signed difference."
+                    "Cannot subtract signed difference ({d}) from non-negative amount ({a}): subtraction (-) and unary +/- produce signed differences, which stay separate from non-negative amounts. Convert the amount with unary '+' first: `{a_hint} - {d_hint}`."
                 ),
             ))
         }
@@ -2276,9 +2278,17 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
     }
 }
 
+fn fmt_amount_target_hint(a: &Amount) -> String {
+    if a.terms().len() <= 1 {
+        format!("{a}")
+    } else {
+        format!("({a})")
+    }
+}
+
 fn fmt_amount_as_diff_hint(a: &Amount) -> String {
     if a.terms().len() <= 1 {
-        format!("(+{a})")
+        format!("+{a}")
     } else {
         format!("+({a})")
     }
@@ -2286,7 +2296,7 @@ fn fmt_amount_as_diff_hint(a: &Amount) -> String {
 
 fn fmt_diff_expr_hint(d: &Difference) -> String {
     if d.terms().len() <= 1 {
-        return format!("({d})");
+        return format!("{d}");
     }
     let parts: Vec<String> = d
         .terms()
@@ -2295,9 +2305,9 @@ fn fmt_diff_expr_hint(d: &Difference) -> String {
             let sign = if count.is_negative() { "-" } else { "+" };
             let mag = count.magnitude();
             if unit.is_bare() {
-                format!("({sign}{mag})")
+                format!("{sign}{mag}")
             } else {
-                format!("({sign}{mag}{unit})")
+                format!("{sign}{mag}{unit}")
             }
         })
         .collect();

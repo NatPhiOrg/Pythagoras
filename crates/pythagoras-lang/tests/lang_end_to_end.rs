@@ -288,8 +288,8 @@ fn audit_fixes_cover_precedence_prefix_ops_step_numbers_and_human_errors() {
     assert_eq!(signed_report.checks_passed, 6);
 
     let mix_err = run_source("let bad = -3a + 4a\n").unwrap_err();
-    assert!(mix_err.to_string().contains("apply"));
-    assert!(mix_err.to_string().contains("(+4a)"));
+    assert!(mix_err.to_string().contains("apply -3a to 4a"));
+    assert!(mix_err.to_string().contains("-3a + +4a"));
 
     let neg_scale_err = run_source("let bad = (-3) * 4px\n").unwrap_err();
     assert!(neg_scale_err.to_string().contains("(+4px)"));
@@ -1779,15 +1779,28 @@ fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
         run_source("check (1/2) * 1px + (2/3) * 1tick < (1/4) * 1px + (3/4) * 1tick\n").is_err()
     );
 
-    // Multi-term Amount / Difference mix error hints emit valid, runnable `.ptg` syntax.
+    // Amount / Difference mix error hints explain `-` / unary `+/-` and emit valid,
+    // runnable `.ptg` syntax without redundant parentheses.
     let mix_err = run_source("show (3a + 233e + 22) - ((+4t) - (+4e))\n")
         .unwrap_err()
         .to_string();
+    assert!(mix_err.contains("subtraction (-) and unary +/- produce signed differences"));
     let suggested = mix_err.split('`').nth(1).unwrap();
-    assert_eq!(suggested, "+(22 + 3a + 233e) - ((-4e) + (+4t))");
+    assert_eq!(suggested, "+(22 + 3a + 233e) - (-4e + +4t)");
     assert_eq!(
         run_source(&format!("show {suggested}\n")).unwrap().outputs,
         vec!["+22 + 3a + 237e - 4t"]
+    );
+    let add_mix_err = run_source("show 5px + -1px\n").unwrap_err().to_string();
+    let add_apply = add_mix_err.split('`').nth(1).unwrap();
+    let add_diff = add_mix_err.split('`').nth(3).unwrap();
+    assert_eq!(add_apply, "apply -1px to 5px");
+    assert_eq!(add_diff, "+5px + -1px");
+    assert_eq!(
+        run_source(&format!("show {add_apply}\nshow {add_diff}\n"))
+            .unwrap()
+            .outputs,
+        vec!["4px", "+4px"]
     );
 
     // Expand + compact round-trip cleanly (including `combine` annotations).
