@@ -3,7 +3,7 @@
 //! - [`measure`] divides any single-grain [`Amount`] or [`Difference`] by a positive
 //!   same-grain step, returning exact whole steps and non-negative leftover.
 //! - [`Ratio`] is an exact **unreduced** pair `A / B` (`B != 0`) with top and bottom
-//!   [`Unit`]s (`20/40`, `47/10 px/tick`). Common numeric factors are never silently
+//!   [`Unit`]s (`20/40`, `47px/10tick`, `42/3y`). Common numeric factors are never silently
 //!   divided out; [`Ratio::simplify`] is strictly opt-in.
 //! - [`repeat`] runs any finite step function a declared [`Count`] of times.
 
@@ -109,12 +109,12 @@ pub fn measure(total: impl Into<Difference>, step: &Amount) -> ArithResult<Measu
 }
 
 /// An exact, **unreduced** multi-term ratio over `(top_unit, bottom_unit)` pairs
-/// (for example `20/40`, `47/10 px/tick`, `10/-5 px/tick`, `56/5 + 1/1 a + 33/1 f`,
-/// `16/2 + 8/2 dx + 1/2 dx^2`).
+/// (for example `20/40`, `47px/10tick`, `42/3y`, `10px/-5tick`, `56/5 + 1a/1 + 33f/1`,
+/// `16/2 + 8dx/2 + 1dx^2/2`).
 ///
 /// Every term carries a non-zero denominator and its own `(top_unit, bottom_unit)` pair.
 /// Neither numeric factors, denominator signs, nor matching units are ever silently
-/// altered (`20/40 != 1/2`, `10/-5 != -10/5`, `5/1 px + 940/10 px·tick/tick` stays
+/// altered (`20/40 != 1/2`, `10/-5 != -10/5`, `5px/1 + 940px·tick/10tick` stays
 /// separate). Use [`Ratio::same_proportion`] or [`Ratio::compare_proportion`] to compare
 /// proportions, [`Ratio::cancel`] to cancel a specific factor or unit, and
 /// [`Ratio::simplify`] to reduce terms to lowest terms with positive denominators.
@@ -162,21 +162,21 @@ fn compare_fraction_pair(
     }
 }
 
-fn format_unit_pair(top: &Unit, bottom: &Unit) -> String {
-    if bottom.is_bare() {
+fn format_unit_pair_label(top: &Unit, bottom: &Unit) -> String {
+    if top.is_bare() && bottom.is_bare() {
+        "dimensionless".to_string()
+    } else if bottom.is_bare() {
         top.to_string()
+    } else if top.is_bare() {
+        if bottom.factors().len() == 1 {
+            format!("per {bottom}")
+        } else {
+            format!("per ({bottom})")
+        }
     } else if bottom.factors().len() == 1 {
         format!("{top}/{bottom}")
     } else {
         format!("{top}/({bottom})")
-    }
-}
-
-fn format_unit_pair_label(top: &Unit, bottom: &Unit) -> String {
-    if top.is_bare() && bottom.is_bare() {
-        "dimensionless".to_string()
-    } else {
-        format_unit_pair(top, bottom)
     }
 }
 
@@ -187,14 +187,18 @@ fn format_ratio_term(
     num: &SignedCount,
     den: &SignedCount,
 ) -> fmt::Result {
-    if *den == SignedCount::one() && !bottom.is_bare() {
-        write!(f, "{num} {}", format_unit_pair(top, bottom))
+    if top.is_bare() {
+        write!(f, "{num}")?;
     } else {
-        write!(f, "{num}/{den}")?;
-        if !top.is_bare() || !bottom.is_bare() {
-            write!(f, " {}", format_unit_pair(top, bottom))?;
-        }
-        Ok(())
+        write!(f, "{num}{top}")?;
+    }
+    write!(f, "/")?;
+    if bottom.is_bare() {
+        write!(f, "{den}")
+    } else if bottom.factors().len() == 1 {
+        write!(f, "{den}{bottom}")
+    } else {
+        write!(f, "({den}{bottom})")
     }
 }
 
@@ -475,9 +479,9 @@ impl Ratio {
 
     /// Explicit, opt-in cancellation of a specific positive single-grain (or bare)
     /// [`Amount`] from both numerator and denominator of every term (`cancel 10 in (20/40)` →
-    /// `2/4`, `cancel 1tick in (470/10 px·tick/tick)` → `470/10 px`,
-    /// `cancel 10tick in (470/10 px·tick/tick)` → `47/1 px`,
-    /// `cancel 1mm in (20/40 mm/mm)` → bare `20/40`).
+    /// `2/4`, `cancel 1tick in (470px·tick/10tick)` → `470px/10`,
+    /// `cancel 10tick in (470px·tick/10tick)` → `47px/1`,
+    /// `cancel 1mm in (20mm/40mm)` → bare `20/40`).
     ///
     /// Fails cleanly if the numeric factor does not evenly divide both numerator and
     /// denominator of every term, or if the unit does not appear in both top and bottom

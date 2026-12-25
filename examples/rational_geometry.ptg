@@ -21,7 +21,7 @@ define quadrance(p1, p2)
 }
 
 # Spread between the horizontal axis and the line from p1 to p2 (exact px^2/px^2 ratio,
-# including horizontal lines where dy = +0px -> 0px^2 / 9px^2 = 0/9 px^2/px^2).
+# including horizontal lines where dy = +0px -> 0px^2/9px^2).
 define spread_from_x(p1, p2)
 {
   let dx = p2[0] - p1[0]
@@ -32,8 +32,8 @@ define spread_from_x(p1, p2)
 }
 
 # 1. The unit square [0px, 0px] -> [1px, 1px]:
-#    Side quadrance = +1px^2, diagonal quadrance = +2px^2, corner spread = 1/2 px^2/px^2.
-#    Horizontal spread from origin to [3px, 0px] = 0/9 px^2/px^2.
+#    Side quadrance = +1px^2, diagonal quadrance = +2px^2, corner spread = 1px^2/2px^2.
+#    Horizontal spread from origin to [3px, 0px] = 0px^2/9px^2.
 let origin = [0px, 0px]
 let corner = [1px, 1px]
 let side_q = quadrance(origin, [1px, 0px])

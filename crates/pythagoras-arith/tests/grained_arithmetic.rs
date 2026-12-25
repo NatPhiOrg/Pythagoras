@@ -359,7 +359,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     .unwrap();
     let one_half = Ratio::new(1i64, 2u64).unwrap();
 
-    assert_eq!(twenty_fortieths_mm.to_string(), "20/40 mm/mm");
+    assert_eq!(twenty_fortieths_mm.to_string(), "20mm/40mm");
     assert_ne!(twenty_fortieths_mm, one_half_mm);
     assert_ne!(twenty_fortieths_mm, twenty_fortieths_tick);
     assert_ne!(twenty_fortieths_mm, one_half);
@@ -381,7 +381,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
 
     let (reduced, dropped) = twenty_fortieths_mm.simplify();
     assert_eq!(reduced, one_half_mm);
-    assert_eq!(reduced.to_string(), "1/2 mm/mm");
+    assert_eq!(reduced.to_string(), "1mm/2mm");
     assert_eq!(dropped, Count::from(20u64));
 
     // Bare ratios work directly when you don't want units.
@@ -403,13 +403,13 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
         Amount::grain(10u64, "tick").unwrap(),
     )
     .unwrap();
-    assert_eq!(speed.to_string(), "47/10 px/tick");
+    assert_eq!(speed.to_string(), "47px/10tick");
 
     let duration = Ratio::rate(10i64, 1u64, tick.clone(), Unit::bare()).unwrap();
     let distance = speed.mul(&duration).unwrap();
-    assert_eq!(distance.to_string(), "470/10 px·tick/tick");
+    assert_eq!(distance.to_string(), "470px·tick/10tick");
     let (clean_dist, factor) = distance.simplify();
-    assert_eq!(clean_dist.to_string(), "47 px·tick/tick");
+    assert_eq!(clean_dist.to_string(), "47px·tick/1tick");
     assert_eq!(factor, Count::from(10u64));
 
     // Explicit `cancel`: partial numeric, unit-only, combined, and opt-in bare extraction.
@@ -418,25 +418,25 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
             .cancel(&Amount::grain(1u64, "tick").unwrap())
             .unwrap()
             .to_string(),
-        "470/10 px"
+        "470px/10"
     );
     assert_eq!(
         distance.cancel(&Amount::bare(10u64)).unwrap().to_string(),
-        "47 px·tick/tick"
+        "47px·tick/1tick"
     );
     assert_eq!(
         distance
             .cancel(&Amount::grain(10u64, "tick").unwrap())
             .unwrap()
             .to_string(),
-        "47/1 px"
+        "47px/1"
     );
     assert_eq!(
         twenty_fortieths_mm
             .cancel(&Amount::bare(10u64))
             .unwrap()
             .to_string(),
-        "2/4 mm/mm"
+        "2mm/4mm"
     );
     assert_eq!(
         twenty_fortieths_mm
@@ -465,7 +465,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
     );
 
     let accel = speed.divide(&duration).unwrap();
-    assert_eq!(accel.to_string(), "47/100 px/tick^2");
+    assert_eq!(accel.to_string(), "47px/100tick^2");
 
     // Typed zeros carry their exact units directly through Ratio::between (never cancelled).
     let zero_px_speed = Ratio::between(
@@ -473,14 +473,14 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
         Amount::grain(10u64, "tick").unwrap(),
     )
     .unwrap();
-    assert_eq!(zero_px_speed.to_string(), "0/10 px/tick");
-    assert_eq!(zero_px_speed.add(&speed).to_string(), "47/10 px/tick");
+    assert_eq!(zero_px_speed.to_string(), "0px/10tick");
+    assert_eq!(zero_px_speed.add(&speed).to_string(), "47px/10tick");
     let horiz_spread = Ratio::between(
         Amount::of(0u64, px.pow(2).unwrap()),
         Amount::of(9u64, px.pow(2).unwrap()),
     )
     .unwrap();
-    assert_eq!(horiz_spread.to_string(), "0/9 px^2/px^2");
+    assert_eq!(horiz_spread.to_string(), "0px^2/9px^2");
     let multi_zero = Amount::grain(0u64, "px")
         .unwrap()
         .add(&Amount::grain(0u64, "tick").unwrap());
@@ -490,7 +490,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
         Ratio::between(multi_zero.clone(), Amount::grain(10u64, "tick").unwrap())
             .unwrap()
             .to_string(),
-        "0/10 px/tick + 0/10 tick/tick"
+        "0px/10tick + 0tick/10tick"
     );
     let multi_nonzero = Amount::grain(1u64, "px")
         .unwrap()
@@ -501,12 +501,30 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
             .category,
         ArithErrorCategory::InvalidInput
     );
-    // Dimensionless unit-mismatch comparison error says "dimensionless", never empty quotes.
+    // Dimensionless and bare-numerator unit-mismatch errors never fabricate `1/y`.
     let dim_err = Ratio::new(1i64, 2i64)
         .unwrap()
-        .compare_proportion(&Ratio::rate(1i64, 1i64, px, Unit::bare()).unwrap())
+        .compare_proportion(&Ratio::rate(1i64, 1i64, px.clone(), Unit::bare()).unwrap())
         .unwrap_err();
     assert!(dim_err.to_string().contains("\"dimensionless\""));
+
+    let per_y = Ratio::between(Amount::bare(42u64), Amount::grain(3u64, "y").unwrap()).unwrap();
+    assert_eq!(per_y.to_string(), "42/3y");
+    assert_eq!(per_y.simplify().0.to_string(), "14/1y");
+    let per_y_err = per_y
+        .compare_proportion(&Ratio::new(1i64, 2i64).unwrap())
+        .unwrap_err();
+    assert!(per_y_err.to_string().contains("\"per y\""));
+    assert!(!per_y_err.to_string().contains("1/y"));
+    let compound_den = Ratio::between(
+        Amount::bare(1u64),
+        Amount::grain(2u64, "px")
+            .unwrap()
+            .pair(&Amount::grain(3u64, "tick").unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(compound_den.to_string(), "1/(6px·tick)");
 
     // Multi-term ratios keep distinct unit pairs separate and distribute multiplication.
     let mixed_ratio = Ratio::new(1i64, 5i64)
@@ -514,12 +532,12 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
         .add(&Ratio::from_quantity(Amount::bare(11u64)))
         .add(&Ratio::from_quantity(Amount::grain(1u64, "a2b").unwrap()))
         .add(&Ratio::from_quantity(Amount::grain(33u64, "f").unwrap()));
-    assert_eq!(mixed_ratio.to_string(), "56/5 + 1/1 a2b + 33/1 f");
+    assert_eq!(mixed_ratio.to_string(), "56/5 + 1a2b/1 + 33f/1");
     assert_eq!(mixed_ratio.direction(), Some(Direction::Up));
     let opposing_ratio = Ratio::new(1i64, 2i64)
         .unwrap()
         .sub(&Ratio::from_quantity(Amount::grain(1u64, "px").unwrap()));
-    assert_eq!(opposing_ratio.to_string(), "1/2 - 1/1 px");
+    assert_eq!(opposing_ratio.to_string(), "1/2 - 1px/1");
     assert_eq!(opposing_ratio.direction(), None);
 
     // Measuring a zero of the wrong grain fails with GrainMismatch.
@@ -550,7 +568,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
         Amount::grain(5u64, "tick").unwrap(),
     )
     .unwrap();
-    assert_eq!(neg_den.to_string(), "10/-5 px/tick");
+    assert_eq!(neg_den.to_string(), "10px/-5tick");
     assert_ne!(neg_den, neg_num);
     assert!(neg_den.same_proportion(&neg_num).unwrap());
     assert_eq!(neg_den.direction(), Some(Direction::Down));
@@ -562,7 +580,7 @@ fn unreduced_ratios_preserve_resolution_and_rates_using_one_unit_type() {
         Some(Direction::Down)
     );
     let (norm, norm_factor) = neg_den.simplify();
-    assert_eq!(norm.to_string(), "-2 px/tick");
+    assert_eq!(norm.to_string(), "-2px/1tick");
     assert_eq!(norm_factor, Count::from(5u64));
 
     // Hyphens are rejected inside grain names so grains never collide with subtraction.

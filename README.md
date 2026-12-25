@@ -73,7 +73,7 @@ Each core arithmetic operation is an exact, finite algorithm:
 - **Bounded Repetition (`repeat`):** Runs a finite step rule an exact whole number of times (`repeat 5 times from 0mm with x -> x + 10mm`).
 - **Exact Measurement (`measure` — Euclidean Division):** Measuring a single-grain total `X` by a positive same-grain step `D` asks how many whole copies of `D` stay underneath `X`, plus the non-negative leftover `R` (`0 ≤ R < D`).
   - *Example:* `47mm` measured by `10mm` gives `4` steps with `7mm` leftover; `-47mm` by `10mm` gives `-5` steps underneath with `3mm` leftover.
-- **Exact Ratios & Explicit Cancellation (`/`, `cancel`, `simplify`):** Ratios `(a / b)` with `b ≠ 0` preserve their unreduced numeric denominators, denominator signs, and top/bottom units (`20/40 mm/mm`, `47/10 px/tick`, `10/-5 px/tick`). Neither numeric factors nor matching units are ever silently cancelled:
+- **Exact Ratios & Explicit Cancellation (`/`, `cancel`, `simplify`):** Ratios `(a / b)` with `b ≠ 0` preserve their unreduced numeric denominators, denominator signs, and top/bottom units (`20mm/40mm`, `47px/10tick`, `42/3y`, `10px/-5tick`). Neither numeric factors nor matching units are ever silently cancelled:
   - Use **`cancel <amount> in <ratio>`** to explicitly cancel a chosen unit (`cancel 1tick in raw`), a partial numeric factor (`cancel 10 in (20 / 40)` → `2/4`), both (`cancel 10tick in raw`), or matching units into a bare ratio (`cancel 1mm in (20mm / 40mm)` → `20/40`).
   - Use **`simplify r`** for full numeric reduction to lowest terms (with positive denominator, leaving units untouched).
 

@@ -28,7 +28,7 @@ fn all_example_ptg_files_run_and_verify_cleanly() {
     assert!(arith_report.outputs.iter().any(|l| l == "down"));
     assert!(arith_report.outputs.iter().any(|l| l == "12px^2"));
     assert!(arith_report.outputs.iter().any(|l| l == "15000px"));
-    assert!(arith_report.outputs.iter().any(|l| l == "47/10 px/tick"));
+    assert!(arith_report.outputs.iter().any(|l| l == "47px/10tick"));
     assert!(arith_report.outputs.iter().any(|l| l == "20/40"));
     assert!(arith_report.outputs.iter().any(|l| l == "1/2"));
     assert!(arith_report.outputs.iter().any(|l| l == "50000px"));
@@ -1645,6 +1645,9 @@ fn bridge_rza_zero_law_derivations_and_impossible_child() {
 fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
     let src = r#"
         let mixed = 1/5 + 11 + 1a2b + 33f
+        let kept_den = 31983 + 12183x + 42/3y
+        let kept_den_simple = simplify (42/3y)
+        let compound_den = 1 / (2px * 3tick)
         let poly = (1/2) * ((4 + 1dx) * (4 + 1dx))
         let poly_clean = simplify poly
         let half_sum = (1a + 1b) / 2
@@ -1653,6 +1656,9 @@ fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
         let partial = cancel 10 in scaled_terms
         let neg_den_sum = (1/2) * 1px + (3 / -4) * 1tick
         show mixed
+        show kept_den
+        show kept_den_simple
+        show compound_den
         show poly
         show poly_clean
         show half_sum
@@ -1668,13 +1674,16 @@ fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
     assert_eq!(
         report.outputs,
         vec![
-            "56/5 + 1/1 a2b + 33/1 f",
-            "16/2 + 8/2 dx + 1/2 dx^2",
-            "8/1 + 4/1 dx + 1/2 dx^2",
-            "1/2 a + 1/2 b",
-            "5/1 px + 940/10 px·tick/tick",
-            "2/4 px + 1/2 tick",
-            "1/2 px + 3/-4 tick",
+            "56/5 + 1a2b/1 + 33f/1",
+            "31983/1 + 42/3y + 12183x/1",
+            "14/1y",
+            "1/(6px·tick)",
+            "16/2 + 8dx/2 + 1dx^2/2",
+            "8/1 + 4dx/1 + 1dx^2/2",
+            "1a/2 + 1b/2",
+            "5px/1 + 940px·tick/10tick",
+            "2px/4 + 1tick/2",
+            "1px/2 + 3tick/-4",
             "incomparable",
         ]
     );
