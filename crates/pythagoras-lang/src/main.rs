@@ -179,11 +179,12 @@ fn print_help(topic: Option<&str>) {
             println!("Functions, Paired Numbers (√2, i, h^2 = p/q) & Calculus:");
             println!("  define f(x) = (1/2) * x * x + (1/3) * x + 1/7");
             println!(
-                "  f(4 + 1dx)                       # lossless polynomial expansion (all terms)"
+                "  f(4 + 1dx)                       # lossless polynomial calculus (grain `1dx`)"
             );
             println!("  simplify f(4 + 1dx)              # 199/21 + 13dx/3 + 1dx^2/2");
-            println!("  define eps as eps^2 = 0          # first-order calculus without limits");
-            println!("  f(4 + eps)                       # 199/21 + 13/3*eps (exact derivative)");
+            println!("  # Or in a fresh session/file, choose first-order truncation (`dx^2 = 0`):");
+            println!("  define dx as dx^2 = 0            # algebraic calculus without limits");
+            println!("  f(4 + dx)                        # 199/21 + 13/3*dx (exact derivative)");
             println!("  define t as t^2 = 2              # exact √2: (3 + 2 * t) * (3 - 2 * t)");
             println!(
                 "  define i as i^2 = -1             # exact complex: (3 + 2 * i) * (1 - 4 * i)"
