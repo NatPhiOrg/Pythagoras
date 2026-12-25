@@ -86,6 +86,7 @@ Each core arithmetic operation is an exact, finite algorithm:
 - [`crates/pythagoras-arith`](crates/pythagoras-arith) — **Layer 1:** Width-free exact integers, typed grained `Amount` & `Difference`, `GrainTable`, Euclidean `measure`, unreduced `Ratio` with explicit `cancel`/`simplify`, `AlgebraicExt`, and bounded `repeat`.
 - [`crates/pythagoras-lang`](crates/pythagoras-lang) — **Layer 2:** The `.ptg` language, `ptg` CLI (`repl`, `run`, `check`, `expand`, `compact`), pure functions, 0-based lists, and proof formatter.
 - [`examples/`](examples) — Seven runnable `.ptg` examples covering arithmetic, rational geometry, `√2`/`i`/calculus, cellular automata, zero-law proofs, and the Layer 0 ↔ Layer 1 arithmetic bridge (`by arithmetic`).
+- [`docs/HOWTO.md`](docs/HOWTO.md) — Practical step-by-step guide to creating `.ptg` files, using `ptg`, ratios, calculus, and writing proofs.
 - [`docs/SPEC.md`](docs/SPEC.md) — Full language, arithmetic, and proof-checker specification (with detailed technical rules at the bottom).
 
 ---
