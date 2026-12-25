@@ -1824,6 +1824,18 @@ fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
         vec!["+22 + 3a + 237e - 4t"]
     );
 
+    // Undefined variable hints suggest `1a` for standalone grains and `1px` for declared grains.
+    let stray_grain = run_source("show 110a + 110/a\n").unwrap_err().to_string();
+    assert!(stray_grain.contains("write `1a`"));
+    let declared_grain = run_source("grains { base px }\nshow 10 / px\n")
+        .unwrap_err()
+        .to_string();
+    assert!(declared_grain.contains("\"px\" is a declared grain — write `1px` instead of `px`"));
+    let unknown_with_table = run_source("grains { base px }\nshow missing_var\n")
+        .unwrap_err()
+        .to_string();
+    assert!(!unknown_with_table.contains("1missing_var"));
+
     // Expand + compact round-trip cleanly (including `combine` annotations).
     let expanded = expand_source(src).unwrap();
     assert!(expanded.contains("combined to common denominator"));

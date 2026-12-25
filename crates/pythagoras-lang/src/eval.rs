@@ -803,10 +803,11 @@ impl Env {
                 if scope.contains(name) || self.globals.contains_key(name) {
                     Ok(())
                 } else {
+                    let hint = self.undefined_var_hint(name);
                     Err(LangError::at(
                         *line,
                         format!(
-                            "Variable \"{name}\" used in function \"{fn_name}\" is not defined."
+                            "Variable \"{name}\" used in function \"{fn_name}\" is not defined.{hint}"
                         ),
                     ))
                 }
@@ -1401,10 +1402,30 @@ impl Env {
         }
     }
 
+    fn undefined_var_hint(&self, name: &str) -> String {
+        if let Some(table) = &self.grain_table {
+            if let Ok(u) = Unit::of(name) {
+                if table.resolve_unit(&u).is_ok() {
+                    return format!(
+                        " \"{name}\" is a declared grain — write `1{name}` instead of `{name}`."
+                    );
+                }
+            }
+            String::new()
+        } else if Unit::of(name).is_ok() {
+            format!(
+                " Standalone names are variables — if you meant the grain \"{name}\", write `1{name}`."
+            )
+        } else {
+            String::new()
+        }
+    }
+
     fn eval_var(&self, line: usize, name: &str) -> LangResult<Value> {
-        self.lookup_var(name)
-            .cloned()
-            .ok_or_else(|| LangError::at(line, format!("Variable \"{name}\" is not defined.")))
+        self.lookup_var(name).cloned().ok_or_else(|| {
+            let hint = self.undefined_var_hint(name);
+            LangError::at(line, format!("Variable \"{name}\" is not defined.{hint}"))
+        })
     }
 
     fn eval_if(
