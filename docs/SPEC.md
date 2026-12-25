@@ -10,7 +10,7 @@ This specification defines the exact, implementation-independent rules of **The 
 ## 1. Design Principles
 
 1. **Integers, ratios of integers, and exact algebra.** Every calculation is built strictly from exact whole numbers, exact ratios of integers, explicit units, and finite algebraic rules. No floating-point numbers (like `f32` or `f64`) or decimal approximations exist anywhere in the language, verifier, or compute engine.
-2. **Explicit mathematical setting, zero hidden algebraic laws.** Pythagoras operates inside a clearly declared setting of stable, immutable values and standard equational logic. At Layer 0, neither associativity, commutativity, identity elements, nor cancellation is assumed—every algebraic law must be explicitly declared inside a `Space`.
+2. **Explicit mathematical setting, zero hidden algebraic laws.** Pythagoras operates inside a clearly declared setting of stable, immutable values and a simple logic with zero assumed algebraic laws. At Layer 0, neither associativity, commutativity, identity elements, nor cancellation is assumed—every algebraic law must be explicitly declared inside a `Space`.
 3. **Preserve distinctions—never silently collapse them.** Every measured quantity keeps its grain (even at zero), and every ratio keeps both its numeric denominator and its units until you explicitly choose to cancel or simplify them.
 4. **Human-friendly expressions.** Every keyword, proof step, display form, and error message uses plain English rather than academic terms or compiler abbreviations.
 
@@ -45,8 +45,8 @@ A **`Space`** is a named algebraic setting declaring:
 
 A new `Space` begins completely empty. A space may inherit declarations from a parent space via `extend`, or start fresh with zero inherited laws.
 
-### 2.3 The Minimal Logical Floor (Proof Steps)
-Every proof is a finite sequence of numbered steps (`step 1`, `step 2`, ...) inside a `Space`. Each step produces one verified **`Fact`** (`Equal`, `Distinct`, `SameStructure`, `DifferentStructure`, or `Contradiction`) using only these rules:
+### 2.3 Our Logical Laws (Proof Steps)
+Every proof is a finite sequence of numbered steps (`step 1`, `step 2`, ...) inside a `Space`. Only basic logical laws sit at the floor—each step produces one verified **`Fact`** (`Equal`, `Distinct`, `SameStructure`, `DifferentStructure`, or `Contradiction`) using only these rules:
 
 | Plain-English Step | Logical Operation | What It Establishes |
 |---|---|---|
@@ -61,10 +61,10 @@ Every proof is a finite sequence of numbered steps (`step 1`, `step 2`, ...) ins
 | `ProveDistinct(X, Y, steps)` | Proof by Contradiction | Optional: supposes `X = Y` (referenced as step `0` inside `steps`); runs derived steps `1, 2, ...`, and if a contradiction is reached, establishes `X != Y` |
 
 Key boundaries enforced by Layer 0:
-- **Zero-Law Guarantee:** In any space with no declared equality rules, the only equalities that can be proved are identical ones (`X = X`). No operation is ever assumed to allow swapping (commutativity) or regrouping (associativity)—any rearrangement must follow from rules explicitly declared in the active `Space`.
+- **Zero-Algebraic-Law Guarantee:** In any space with no declared equality rules, the only equalities that can be proved are identical ones (`X = X`). No operation is ever assumed to allow swapping (commutativity) or regrouping (associativity)—any rearrangement must follow from rules explicitly declared in the active `Space`.
 - **Distinctness does not chain with itself:** `X != Y` and `Y != Z` never proves `X != Z`, and `Replace` accepts only `Equal` steps (distinct inputs can still produce equal outputs).
 - **Tree structure never contradicts value equality:** `Contradiction` accepts only `Equal` paired with `Distinct`. Proving that `A + B` and `B + A` have different tree structures while also proving `A + B = B + A` is completely normal.
-- **Arithmetic lives in Layer 1:** Absence vs. presence (`0 != 1`) and cancellation are declared explicitly in Layer 1 (`pythagoras-arith`), not baked into Layer 0.
+- **Arithmetic spaces live above Layer 0:** `pythagoras-arith` runs standalone with zero dependency on `pythagoras-core`; the built-in `"Grained Arithmetic"` symbolic space (declaring grouping, order, zero identity, cancellation, and `0 != 1`) is provided by `pythagoras-lang`, not baked into Layer 0.
 
 ### 2.4 Verified Proof Records
 When a proof passes verification, the checker returns a sealed **`VerifiedProof`** record:
@@ -76,7 +76,7 @@ When a proof passes verification, the checker returns a sealed **`VerifiedProof`
 
 ## 3. Layer 1: Grained Arithmetic (`pythagoras-arith`)
 
-Layer 1 builds the practical default space for discrete counting, measurement, and exact ratios directly on top of Layer 0. Its algebraic laws (grouping, order, zero identity, cancellation, and `0 != 1`) are declared explicitly in a Layer 0 `Space` rather than hidden at the floor.
+Layer 1 (`pythagoras-arith`) implements the standalone exact discrete arithmetic engine—width-free whole numbers, recorded-domain grained quantities, exact measurement, unreduced ratios, and paired-number extensions—with zero dependency on `pythagoras-core`. In `.ptg`, Layer 2 (`pythagoras-lang`) pairs this engine with the Layer 0 proof checker and provides the built-in `"Grained Arithmetic"` symbolic space.
 
 ### 3.1 Width-Free Whole Numbers (`Count` & `SignedCount`)
 - **`Count`** represents any finite non-negative whole number (`0, 1, 2, ...`) with no fixed hardware bit-width ceiling.
@@ -111,7 +111,7 @@ Layer 1 builds the practical default space for discrete counting, measurement, a
   - Neither common numeric factors, negative denominator signs, nor matching units are ever silently altered (`20/40` stays `20/40`; `10/-5` stays `10/-5`; `20mm / 40mm` stays `20/40 mm/mm`).
   - Under stored equality (`==`), ratios with different unreduced denominators, signs, or units—such as `8/6` and `16/12`, `20/40` and `1/2`, `10/-5` and `-10/5`, or `20/40 mm/mm` and `20/40 tick/tick`—are genuinely distinct.
   - Proportional comparison (`same_proportion` and `compare_proportion`) checks `A × D` against `C × B` directly (accounting for denominator sign) on matching-unit ratios without altering either ratio. Under a `GrainTable`, a ratio like `1cm / 2cm` resolves to `10/20 mm/mm` (proportion survives; raw unreduced pair scales by the unit multiplier).
-- **`repeat(times, initial, step_fn)`** runs a finite transition `times` steps, guaranteeing termination whenever `step_fn` terminates.
+- **`repeat(times, initial, step_fn)`** runs a finite transition `times` whole steps.
 
 ### 3.5 Why Units and Factors Never Cancel Silently (`cancel` & `simplify`)
 Conventional math silently cancels matching units (`mm / mm → 1`, `px·tick / tick → px`) and silently reduces fractions (`20/40 → 1/2`). Both shortcuts throw away real information and hide modeling assumptions:
@@ -219,7 +219,7 @@ From lowest to highest precedence in `.ptg` arithmetic expressions:
 - **Proof records:** Inside `by contradiction` (`ProveDistinct`), the Layer 0 verifier tracks assumption dependency per sub-step and flags assumption-independent contradictions (`has_independent_conflict`) as space-level conflicts. `RunReport` stores sealed `CheckedProof` records exposing read-only getters (`proof()`, `cited_steps()`, `cited_facts()`) so programmatic callers always read the exact verified conclusion(s) cited by `Conclusion:`. Word-like prefix operators render as `neg(a)` (never joining into `nega`), and `distinct` space declarations reject `=` conclusions.
 
 ### 5.4 Explicit Resource Limits
-To ensure every run terminates cleanly with a plain-English error instead of hanging or overflowing the stack:
+To prevent runaway expressions or loops from hanging or overflowing the stack, `.ptg` enforces explicit safety limits:
 - **Expression tree height (`MAX_EXPR_DEPTH`):** `256` maximum constructed AST height per expression across all forms (including nested sums/products, unary chains, and postfix indexing `v[i][j]...`); unary `+`/`-` chains round-trip cleanly without adding redundant parentheses.
 - **Range length (`MAX_LIST_LEN`):** `100,000` elements in a single `a to b` range.
 - **Single `repeat` count (`MAX_REPEAT_STEPS`):** `1,000,000` iterations.

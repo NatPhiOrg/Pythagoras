@@ -2,7 +2,7 @@
 
 The Pythagoras Project builds mathematics on discrete, algebraic foundations—using only exact whole numbers, exact ratios of integers, explicit units, and finite algebra, with no continuum, no infinite decimals, and no floating-point approximations.
 
-Information is carefully tracked to preserve all distinctions and assumptions at the most general level—users intentionally specify what operations and laws are permitted (for example, when units can be dropped or when a distinction can be collapsed).
+Information is carefully tracked to preserve distinctions and keep assumptions explicit—users intentionally specify what operations and laws are permitted (for example, when units can be dropped or when a distinction can be collapsed).
 
 It does not fit into standard foundational frameworks. It is not Peano Arithmetic or Primitive Recursive Arithmetic (PRA): we reject unary successor games (`0, S(0), S(S(0))`), we do not treat measured quantities as bare dimensionless tallies, and we do not bake associativity or commutativity into the bottom of the universe. Instead, we put **general zero-law discrete algebra** at the floor and **demand explicit units (grains)** for every measured quantity.
 
@@ -24,13 +24,13 @@ It does not fit into standard foundational frameworks. It is not Peano Arithmeti
 
 ## The Logical & Algebraic Floor (Zero Algebraic Laws Assumed)
 
-Pythagoras operates inside a clearly declared mathematical setting: values are stable and immutable (they do not mutate during an operation), and symbolic proofs use standard equational logic with zero assumed algebraic laws.
+Pythagoras operates inside a clearly declared mathematical setting: values are stable and immutable (they do not mutate during an operation), and symbolic proofs use a simple logic with zero assumed algebraic laws.
 
 At the algebraic floor, we assume **neither associativity nor commutativity**. General algebraic expressions (`A ★ B`) preserve their exact grouping and order unless an algebraic space explicitly declares otherwise.
 
-Only the bare necessities of logic sit at the floor:
+Only basic logical laws sit at the floor:
 
-**The Laws of Logic:**
+### Our Logical Laws
 - **Reflexivity:** `X = X`
 - **Symmetry:** if `X = Y`, then `Y = X`
 - **Transitivity:** if `X = Y` and `Y = Z`, then `X = Z`
@@ -49,7 +49,7 @@ Keeping the floor free of hidden assumptions makes three everyday ideas easy to 
 
 ## Grained Arithmetic (The Practical Default Space)
 
-Sitting directly above the zero-law floor is our **practical default algebraic space** for counting and measurement. Its laws are **declared explicitly**—which means any other space remains free to opt out of them.
+Sitting directly above the algebraic floor is our **practical default space** for counting and measurement. In symbolic proof spaces (`space` / `prove`), these algebraic laws (grouping, order, zero identity, cancellation, and `0 != 1`) are **declared explicitly** in `"Grained Arithmetic"` rather than baked into the floor—so any custom symbolic space remains free to drop them (while the basic logical laws above remain built into the floor). Concrete Layer 1 calculations (`let`, `show`, `check`) always evaluate using the grained arithmetic rules below.
 
 ### 1. Grained Quantities
 Finite discrete quantity is fundamental, and every measured quantity carries an explicit indivisible unit, called a **grain** (`a`, `px`, `mm`, `tick`; pure repetition counts use the bare unit `1`). Convertible units within the same family resolve down to their finest shared base grain.
@@ -71,7 +71,7 @@ We use standard subtraction notation (`A - B`), defined strictly as **directed d
 - **Why this is cleaner than ordinary subtraction:** Standard arithmetic lumps **amounts** (`5px`), **differences** (`-1px`), and **direction** (`less / equal / greater`) into one muddled number type. Defining `-` as a **directed difference** keeps non-negative **amounts** cleanly separate from signed **differences**, and gives three-way **direction** (`down / same / up`) automatically in the same operation.
 
 ### 4. Multiplication (`*`), Exact Measurement, Ratios & Bounded Repetition
-Every calculation is finite and guaranteed to terminate when each step terminates:
+Each core arithmetic operation is an exact, finite algorithm:
 - **Multiplication (`*`):** Multiplies counts and combines units. Multiplying by a bare count scales within the same unit (`3 * 4px = 12px`); multiplying two grained quantities forms a compound unit (`3px * 4px = 12px^2`, `(-3px) * (-3px) = +9px^2`).
 - **Bounded Repetition (`repeat`):** Runs a finite step rule an exact whole number of times (`repeat 5 times from 0mm with x -> x + 10mm`).
 - **Exact Measurement (`measure` — Euclidean Division):** Measuring a single-grain total `X` by a positive same-grain step `D` asks how many whole copies of `D` stay underneath `X`, plus the non-negative leftover `R` (`0 ≤ R < D`).
@@ -93,6 +93,6 @@ Every calculation is finite and guaranteed to terminate when each step terminate
 
 ---
 
-**Computation & Verification:** Checking any finite proof against declared laws is always finite and decidable, while each computational domain (grained counts, exact rationals, algebraic extensions, and polynomials today; finite fields and packed matrices planned for Layer 3) pairs its algebraic definition with a fast, terminating, bit-exact execution algorithm on real hardware.
+**Computation & Verification:** Checking any finite proof against declared laws is finite and decidable, while each computational domain (grained counts, exact rationals, algebraic extensions, and polynomials today; finite fields and packed matrices planned for Layer 3) pairs its algebraic definition with a fast, exact execution algorithm on real hardware.
 
 **Calculations vs. Symbolic Proofs (Today's Boundary):** Running a calculation (`check 3a + 4a == 7a`) evaluates exact grained arithmetic directly through Layer 1, while checking a proof (`prove ... in "Space"`) verifies purely symbolic steps from that space's declared laws in Layer 0. An abstract space is free to treat names like `3a` or `7a` as opaque symbols with its own rules, so a verified proof in a custom space says only what follows from *that space's* declarations—not what the arithmetic evaluator computes. Connecting evaluated arithmetic directly into Layer 0 via explicit, checkable calculation witnesses is a planned next step.
