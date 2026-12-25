@@ -4,7 +4,7 @@ The Pythagoras Project builds mathematics on discrete, algebraic foundations—u
 
 Users intentionally specify what operations and laws are permitted (for example, when units can be dropped or when a distinction can be collapsed) to keep assumptions explicit and not discard relevant information.
 
-It is a non-standard framework that approaches mathematical foundations differently from Peano Arithmetic or Primitive Recursive Arithmetic (PRA): rather than building numbers from unary successor chains (`0, S(0), S(S(0))`) or treating measured quantities as bare dimensionless tallies, Pythagoras puts **general zero-law discrete algebra** at the floor and **demands explicit units (grains)** for every measured quantity.
+It is a non-standard framework that approaches mathematical foundations differently from Peano Arithmetic or Primitive Recursive Arithmetic: rather than building numbers from unary successor chains (`0, S(0), S(S(0))`) or treating measured quantities as bare dimensionless tallies, Pythagoras puts **general zero-law discrete algebra** at the floor and **demands explicit units (grains)** for every measured quantity.
 
 ---
 
