@@ -671,6 +671,64 @@ fn finite_2d_algebraic_extensions_cover_complex_dual_and_pell_operators() {
     assert_eq!(Count::from(42u64).to_usize(), Some(42));
     assert_eq!(Count::zero().to_usize(), Some(0));
 
+    // Rational square law k = 3/4 (exact unit equilateral altitude h^2 = 3/4).
+    let h = AlgebraicExt::generator("h", Ratio::new(3i64, 4i64).unwrap()).unwrap();
+    assert_eq!(h.square_law_display(), "3/4");
+    assert_eq!(h.mul(&h).unwrap().to_string(), "3/4 + 0*h");
+    let h_unreduced = AlgebraicExt::generator("h", Ratio::new(6i64, 8i64).unwrap()).unwrap();
+    assert_eq!(h, h_unreduced);
+    let vertex = AlgebraicExt::new(
+        "h",
+        Ratio::new(3i64, 4i64).unwrap(),
+        Ratio::new(1i64, 2i64).unwrap(),
+        Ratio::new(1i64, 1i64).unwrap(),
+    )
+    .unwrap();
+    let conj_vertex = AlgebraicExt::new(
+        "h",
+        Ratio::new(3i64, 4i64).unwrap(),
+        Ratio::new(1i64, 2i64).unwrap(),
+        Ratio::new(-1i64, 1i64).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(vertex.mul(&conj_vertex).unwrap().to_string(), "-1/2 + 0*h");
+    assert_eq!(vertex.determinant().unwrap().to_string(), "-1/2");
+    let inv = h
+        .lift_ratio(Ratio::new(1i64, 1i64).unwrap())
+        .unwrap()
+        .divide(&vertex)
+        .unwrap();
+    assert_eq!(inv.mul(&vertex).unwrap().to_string(), "1 + 0*h");
+
+    // Rational square law k = 1/4: 1/2 + s has determinant (1/4 - 1/4) = 0 -> NonInvertible.
+    let s = AlgebraicExt::generator("s", Ratio::new(1i64, 4i64).unwrap()).unwrap();
+    let zero_div = AlgebraicExt::new(
+        "s",
+        Ratio::new(1i64, 4i64).unwrap(),
+        Ratio::new(1i64, 2i64).unwrap(),
+        Ratio::new(1i64, 1i64).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s.divide(&zero_div).unwrap_err().category,
+        ArithErrorCategory::NonInvertible
+    );
+
+    // Negative denominator square law normalizes canonically (1/-4 -> -1/4).
+    let neg_q = AlgebraicExt::generator("q", Ratio::new(1i64, -4i64).unwrap()).unwrap();
+    assert_eq!(neg_q.square_law_display(), "-1/4");
+    assert_eq!(neg_q.mul(&neg_q).unwrap().to_string(), "-1/4 + 0*q");
+
+    // Grained square law is rejected cleanly (extensions are strictly dimensionless).
+    let px = Unit::of("px").unwrap();
+    let grained_law = Ratio::rate(3i64, 4i64, px, Unit::bare()).unwrap();
+    assert_eq!(
+        AlgebraicExt::generator("g", grained_law)
+            .unwrap_err()
+            .category,
+        ArithErrorCategory::InvalidInput
+    );
+
     // Mixing different extension symbols is rejected cleanly.
     assert_eq!(
         i.add(&pell).unwrap_err().category,

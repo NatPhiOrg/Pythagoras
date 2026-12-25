@@ -449,7 +449,7 @@ struct Env {
     has_run_arith: bool,
     used_grains: BTreeSet<String>,
     globals: BTreeMap<String, Value>,
-    extensions: BTreeMap<String, SignedCount>,
+    extensions: BTreeMap<String, String>,
     locals: Vec<BTreeMap<String, Value>>,
     functions: BTreeMap<String, FnDef>,
     call_stack: Vec<String>,
@@ -675,12 +675,12 @@ impl Env {
                         }
                     }
                 }
-                let k =
-                    SignedCount::parse(square_law).map_err(|e| LangError::at(*line, e.message))?;
-                let ext = AlgebraicExt::generator(symbol, k.clone())
+                let k = parse_square_law(*line, square_law)?;
+                let ext = AlgebraicExt::generator(symbol, k)
                     .map_err(|e| LangError::at(*line, e.message))?;
                 self.has_run_arith = true;
-                self.extensions.insert(symbol.clone(), k);
+                self.extensions
+                    .insert(symbol.clone(), ext.square_law_display());
                 self.globals.insert(symbol.clone(), Value::Extension(ext));
                 Ok(StmtNote::None)
             }
@@ -2372,7 +2372,7 @@ fn lift_scalar_to_ext(ext: &AlgebraicExt, val: &Value, line: usize) -> LangResul
             format!(
                 "Cannot combine algebraic extension \"{}^2 = {}\" with ({val}); only bare numbers or dimensionless ratios combine with algebraic extensions.",
                 ext.symbol(),
-                ext.square_law(),
+                ext.square_law_display(),
             ),
         ));
     };
@@ -2451,9 +2451,9 @@ fn values_equal(line: usize, op: &str, left: &Value, right: &Value) -> LangResul
                     format!(
                         "Cannot compare values from different algebraic extensions: \"{}^2 = {}\" and \"{}^2 = {}\".",
                         a.symbol(),
-                        a.square_law(),
+                        a.square_law_display(),
                         b.symbol(),
-                        b.square_law(),
+                        b.square_law_display(),
                     ),
                 ));
             }
@@ -2718,10 +2718,21 @@ fn tick_eval_step(line: usize, eval_steps: &mut usize) -> LangResult<()> {
 struct ProofWitnessCtx<'a> {
     arith_mode: Option<ArithMode>,
     grain_table: Option<&'a GrainTable>,
-    extensions: &'a BTreeMap<String, SignedCount>,
+    extensions: &'a BTreeMap<String, String>,
     eval_steps: &'a mut usize,
     next_id: usize,
     witnesses: Vec<ArithmeticWitness>,
+}
+
+fn parse_square_law(line: usize, raw: &str) -> LangResult<Ratio> {
+    if let Some((num_s, den_s)) = raw.split_once('/') {
+        let num = SignedCount::parse(num_s.trim()).map_err(|e| LangError::at(line, e.message))?;
+        let den = SignedCount::parse(den_s.trim()).map_err(|e| LangError::at(line, e.message))?;
+        Ratio::new(num, den).map_err(|e| LangError::at(line, e.message))
+    } else {
+        let num = SignedCount::parse(raw.trim()).map_err(|e| LangError::at(line, e.message))?;
+        Ok(Ratio::from(num))
+    }
 }
 
 fn is_reserved_proof_reason_name(name: &str) -> bool {
@@ -2746,7 +2757,7 @@ fn parse_amount_literal(
     line: usize,
     raw: &str,
     grain_table: Option<&GrainTable>,
-    extensions: &BTreeMap<String, SignedCount>,
+    extensions: &BTreeMap<String, String>,
     used_grains: &mut BTreeSet<String>,
 ) -> LangResult<Amount> {
     let tokens = lex(raw).map_err(|e| LangError::at(line, e.message))?;
@@ -2809,7 +2820,7 @@ fn register_space_expr_literals(
     vars: &BTreeMap<String, String>,
     space: &mut Space,
     grain_table: Option<&GrainTable>,
-    extensions: &BTreeMap<String, SignedCount>,
+    extensions: &BTreeMap<String, String>,
     used_grains: &mut BTreeSet<String>,
 ) -> LangResult<()> {
     match expr {
@@ -2888,7 +2899,7 @@ fn register_space_claim_literals(
     vars: &BTreeMap<String, String>,
     space: &mut Space,
     grain_table: Option<&GrainTable>,
-    extensions: &BTreeMap<String, SignedCount>,
+    extensions: &BTreeMap<String, String>,
     used_grains: &mut BTreeSet<String>,
 ) -> LangResult<()> {
     match claim {
@@ -2913,7 +2924,7 @@ fn register_proof_claim_literals(
     vars: &BTreeMap<String, String>,
     space: &mut Space,
     grain_table: Option<&GrainTable>,
-    extensions: &BTreeMap<String, SignedCount>,
+    extensions: &BTreeMap<String, String>,
     used_grains: &mut BTreeSet<String>,
 ) -> LangResult<()> {
     match claim {
@@ -2941,7 +2952,7 @@ fn register_steps_literals(
     vars: &BTreeMap<String, String>,
     space: &mut Space,
     grain_table: Option<&GrainTable>,
-    extensions: &BTreeMap<String, SignedCount>,
+    extensions: &BTreeMap<String, String>,
     used_grains: &mut BTreeSet<String>,
 ) -> LangResult<()> {
     for step in steps {
@@ -3022,7 +3033,7 @@ fn eval_space_amount(
     expr: &SpaceExpr,
     vars: &BTreeMap<String, String>,
     grain_table: Option<&GrainTable>,
-    extensions: &BTreeMap<String, SignedCount>,
+    extensions: &BTreeMap<String, String>,
     eval_steps: &mut usize,
 ) -> LangResult<Amount> {
     tick_eval_step(line, eval_steps)?;

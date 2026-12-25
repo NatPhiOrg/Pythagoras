@@ -1,15 +1,15 @@
-//! Exact finite 2D algebraic extensions (`a + b*t` obeying `t^2 = k`).
+//! Exact finite 2D algebraic extensions (`a + b*t` obeying `t^2 = k` for any integer or rational `k`).
 //!
 //! Isomorphic to the 2×2 rational operator matrix `[[a, k*b], [b, a]]`:
-//! - `k = -1` → 90° discrete quarter-turn (exact complex arithmetic)
-//! - `k = 0`  → 1-step tangent / shear operator (exact formal derivatives)
-//! - `k = 2`  → scaling-swap operator (`t^2 = 2`, Pell lattice `a^2 - 2*b^2`)
+//! - `k = -1`  → 90° discrete quarter-turn (exact complex arithmetic)
+//! - `k = 0`   → 1-step tangent / shear operator (exact formal derivatives)
+//! - `k = 2`   → scaling-swap operator (`t^2 = 2`, Pell lattice `a^2 - 2*b^2`)
+//! - `k = 3/4` → rational square (`h^2 = 3/4`, exact unit equilateral altitude)
 //!
 //! Unlike physical measurement [`Ratio`]s (which preserve unreduced denominators),
-//! algebraic extension components live in the dimensionless rational ring
-//! `Q[t] / (t^2 - k)` and are canonically reduced to lowest terms on every
-//! operation so repeated multiplication never explodes denominators and
-//! structural `==` matches exact mathematical equality.
+//! algebraic extension components live in the dimensionless rational pair system
+//! and are canonically reduced to lowest terms on every operation so avoidable
+//! common factors are eliminated and structural `==` matches exact mathematical equality.
 
 use core::fmt;
 
@@ -19,11 +19,12 @@ use crate::measure::Ratio;
 use crate::number::SignedCount;
 
 /// An exact algebraic extension element `base + coeff * symbol` obeying
-/// `symbol^2 = square_law`, with canonically reduced dimensionless [`Ratio`] components.
+/// `symbol^2 = square_law`, with canonically reduced dimensionless [`Ratio`] components
+/// and a canonically reduced dimensionless [`Ratio`] `square_law`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AlgebraicExt {
     symbol: String,
-    square_law: SignedCount,
+    square_law: Ratio,
     base: Ratio,
     coeff: Ratio,
 }
@@ -31,18 +32,19 @@ pub struct AlgebraicExt {
 impl AlgebraicExt {
     /// Construct `base + coeff * symbol` obeying `symbol^2 = square_law`.
     ///
-    /// Both `base` and `coeff` must be dimensionless ratios (physical measurement
-    /// grains stay strictly separate from algebraic extension symbols). Both
-    /// components are reduced to canonical lowest terms with positive denominators.
+    /// `square_law`, `base`, and `coeff` must all be dimensionless single-term ratios
+    /// (integers convert infallibly via `From<i64>` / `From<SignedCount>`). All three
+    /// are reduced to canonical lowest terms with positive denominators.
     pub fn new(
         symbol: impl Into<String>,
-        square_law: impl Into<SignedCount>,
+        square_law: impl Into<Ratio>,
         base: Ratio,
         coeff: Ratio,
     ) -> ArithResult<Self> {
         let symbol = symbol.into();
         validate_grain_name(&symbol)?;
-        if !base.is_bare_single() || !coeff.is_bare_single() {
+        let square_law = square_law.into();
+        if !square_law.is_bare_single() || !base.is_bare_single() || !coeff.is_bare_single() {
             return Err(ArithError::new(
                 ArithErrorCategory::InvalidInput,
                 format!(
@@ -52,7 +54,7 @@ impl AlgebraicExt {
         }
         Ok(Self {
             symbol,
-            square_law: square_law.into(),
+            square_law: square_law.simplify().0,
             base: base.simplify().0,
             coeff: coeff.simplify().0,
         })
@@ -68,10 +70,7 @@ impl AlgebraicExt {
     }
 
     /// The generator element `0 + 1 * symbol` obeying `symbol^2 = square_law`.
-    pub fn generator(
-        symbol: impl Into<String>,
-        square_law: impl Into<SignedCount>,
-    ) -> ArithResult<Self> {
+    pub fn generator(symbol: impl Into<String>, square_law: impl Into<Ratio>) -> ArithResult<Self> {
         Self::new(
             symbol,
             square_law,
@@ -90,14 +89,19 @@ impl AlgebraicExt {
         )
     }
 
-    /// The declared symbol name (for example `"i"`, `"dx"`, `"t"`).
+    /// The declared symbol name (for example `"i"`, `"dx"`, `"t"`, `"h"`).
     pub fn symbol(&self) -> &str {
         &self.symbol
     }
 
-    /// The integer `k` in `symbol^2 = k`.
-    pub fn square_law(&self) -> &SignedCount {
+    /// The canonically reduced dimensionless ratio `k` in `symbol^2 = k`.
+    pub fn square_law(&self) -> &Ratio {
         &self.square_law
+    }
+
+    /// Clean human-readable display of `k` (`"2"` for `2/1`, `"3/4"` for `3/4`).
+    pub fn square_law_display(&self) -> String {
+        fmt_ext_ratio(&self.square_law)
     }
 
     /// The canonically reduced base component `a` in `a + b*t`.
@@ -116,7 +120,10 @@ impl AlgebraicExt {
                 ArithErrorCategory::GrainMismatch,
                 format!(
                     "Cannot {verb} values from different algebraic extensions: \"{}^2 = {}\" and \"{}^2 = {}\".",
-                    self.symbol, self.square_law, other.symbol, other.square_law,
+                    self.symbol,
+                    self.square_law_display(),
+                    other.symbol,
+                    other.square_law_display(),
                 ),
             ));
         }
@@ -143,9 +150,8 @@ impl AlgebraicExt {
     /// Exact multiplication `(a + b*t) * (c + d*t) = (a*c + k*b*d) + (a*d + b*c)*t`.
     pub fn mul(&self, other: &Self) -> ArithResult<Self> {
         self.require_compatible(other, "multiply")?;
-        let k = Ratio::new(self.square_law.clone(), 1i64)?;
         let ac = self.base.mul(&other.base)?;
-        let kbd = k.mul(&self.coeff)?.mul(&other.coeff)?;
+        let kbd = self.square_law.mul(&self.coeff)?.mul(&other.coeff)?;
         let ad = self.base.mul(&other.coeff)?;
         let bc = self.coeff.mul(&other.base)?;
         Ok(self.with_components(ac.add(&kbd), ad.add(&bc)))
@@ -153,9 +159,8 @@ impl AlgebraicExt {
 
     /// Exact reduced determinant / norm `a^2 - k * b^2` of the 2×2 operator `[[a, k*b], [b, a]]`.
     pub fn determinant(&self) -> ArithResult<Ratio> {
-        let k = Ratio::new(self.square_law.clone(), 1i64)?;
         let a2 = self.base.mul(&self.base)?;
-        let kb2 = k.mul(&self.coeff)?.mul(&self.coeff)?;
+        let kb2 = self.square_law.mul(&self.coeff)?.mul(&self.coeff)?;
         Ok(a2.sub(&kb2).simplify().0)
     }
 

@@ -563,6 +563,20 @@ impl Ratio {
     }
 }
 
+impl From<SignedCount> for Ratio {
+    fn from(n: SignedCount) -> Self {
+        let mut terms = BTreeMap::new();
+        terms.insert((Unit::bare(), Unit::bare()), (n, SignedCount::one()));
+        Self { terms }
+    }
+}
+
+impl From<i64> for Ratio {
+    fn from(n: i64) -> Self {
+        Self::from(SignedCount::from(n))
+    }
+}
+
 impl fmt::Display for Ratio {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (idx, ((top, bottom), (num, den))) in self.terms.iter().enumerate() {

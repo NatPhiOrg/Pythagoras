@@ -473,7 +473,7 @@ impl Parser {
             if lhs_sym != name {
                 return Err(LangError::at(
                     line,
-                    format!("Expected `{name}^2 = <integer>` after `define {name} as`."),
+                    format!("Expected `{name}^2 = <integer or ratio>` after `define {name} as`."),
                 ));
             }
             let caret = self.advance();
@@ -488,7 +488,7 @@ impl Parser {
                 return Err(LangError::at(
                     exp_tok.line,
                     format!(
-                        "Algebraic extension currently supports quadratic laws `{name}^2 = <integer>`, not exponent {}.",
+                        "Algebraic extension currently supports quadratic laws `{name}^2 = <integer or ratio>`, not exponent {}.",
                         exp_tok.kind
                     ),
                 ));
@@ -507,22 +507,49 @@ impl Parser {
                 other => {
                     return Err(LangError::at(
                         k_tok.line,
-                        format!("Expected a whole number for `{name}^2 = ...`, but found {other}."),
+                        format!(
+                            "Expected a whole number or integer ratio for `{name}^2 = ...`, but found {other}."
+                        ),
                     ));
                 }
+            };
+            let square_law = if matches!(self.peek().kind, TokenKind::Slash) {
+                self.advance();
+                let mut den_sign = String::new();
+                if matches!(self.peek().kind, TokenKind::Minus) {
+                    self.advance();
+                    den_sign.push('-');
+                } else if matches!(self.peek().kind, TokenKind::Plus) {
+                    self.advance();
+                }
+                let den_tok = self.advance();
+                let den_digits = match den_tok.kind {
+                    TokenKind::Int(d) => d,
+                    other => {
+                        return Err(LangError::at(
+                            den_tok.line,
+                            format!(
+                                "Expected a non-zero integer denominator for `{name}^2 = ...`, but found {other}."
+                            ),
+                        ));
+                    }
+                };
+                format!("{sign}{digits}/{den_sign}{den_digits}")
+            } else {
+                format!("{sign}{digits}")
             };
             self.expect_stmt_end()?;
             return Ok(Stmt::DefineExt {
                 line,
                 symbol: name,
-                square_law: format!("{sign}{digits}"),
+                square_law,
             });
         }
 
         Err(LangError::at(
             line,
             format!(
-                "Expected `(...)` for a function or `as {name}^2 = <integer>` for an algebraic extension after `define {name}`."
+                "Expected `(...)` for a function or `as {name}^2 = <integer or ratio>` for an algebraic extension after `define {name}`."
             ),
         ))
     }

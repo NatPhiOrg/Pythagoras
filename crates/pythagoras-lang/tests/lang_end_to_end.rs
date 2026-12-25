@@ -1691,6 +1691,65 @@ fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
 }
 
 #[test]
+fn rational_square_laws_work_end_to_end_and_reject_invalid_cases() {
+    let src = r#"
+        define h as h^2 = 3/4
+        define c as c^2 = 1/2
+        define q as q^2 = 1/-4
+
+        let h2 = h * h
+        let inv_v = 1 / (1/2 + h)
+        let diag = (c + c) * (c + c)
+        let q2 = q * q
+
+        show h2
+        show inv_v
+        show diag
+        show q2
+
+        check base of h2 == 3/4
+        check h of h2 == 0/1
+        check inv_v * (1/2 + h) == 1 + 0 * h
+        check base of diag == 2/1
+        check base of q2 == -1/4
+    "#;
+    let report = run_source(src).unwrap();
+    assert_eq!(report.checks_passed, 5);
+    assert_eq!(
+        report.outputs,
+        vec!["3/4 + 0*h", "-1 + 2*h", "2 + 0*c", "-1/4 + 0*q"]
+    );
+
+    // Round-trip through both expand and compact.
+    let expanded = expand_source(src).unwrap();
+    assert!(expanded.contains("define h as h^2 = 3/4"));
+    assert_eq!(run_source(&expanded).unwrap().checks_passed, 5);
+    let compacted = compact_source(&expanded).unwrap();
+    assert_eq!(run_source(&compacted).unwrap().checks_passed, 5);
+
+    // Non-invertible element for rational square law `s^2 = 1/4`: `(1/2 + s)` has determinant 0.
+    let non_inv = run_source("define s as s^2 = 1/4\nshow 1 / (1/2 + s)\n").unwrap_err();
+    assert!(non_inv.to_string().contains("non-invertible"));
+
+    // Zero denominator in square law is rejected cleanly.
+    let div_zero = run_source("define bad as bad^2 = 1/0\n").unwrap_err();
+    assert!(div_zero.to_string().contains("zero"));
+
+    // Glued literal error mentions the clean rational law.
+    let glued = run_source("define h as h^2 = 6/8\nshow 2h\n").unwrap_err();
+    assert!(glued.to_string().contains("h^2 = 3/4"));
+    assert!(glued.to_string().contains("2 * h"));
+
+    // REPL supports rational square laws seamlessly.
+    let mut repl = Session::new().unwrap();
+    assert_eq!(
+        repl.eval_input("define h as h^2 = 3/4").unwrap(),
+        vec!["defined h with h^2 = 3/4"]
+    );
+    assert_eq!(repl.eval_input("h * h").unwrap(), vec!["= 3/4 + 0*h"]);
+}
+
+#[test]
 fn lang_source_contains_zero_float_types() {
     let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in fs::read_dir(&src_dir).unwrap() {
