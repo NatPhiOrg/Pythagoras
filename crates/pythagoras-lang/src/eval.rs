@@ -35,6 +35,14 @@ const MAX_LIST_LEN: usize = 100_000;
 /// deeply nested loops/maps fail cleanly instead of hanging.
 const MAX_EVAL_STEPS: usize = 2_000_000;
 
+/// Maximum runtime list nesting depth so iterated list wrapping (`x -> [x]`)
+/// fails cleanly instead of overflowing the stack during traversal or formatting.
+const MAX_VALUE_DEPTH: usize = 64;
+
+/// Maximum nested function call depth so long acyclic function chains fail
+/// cleanly instead of overflowing the stack.
+const MAX_CALL_DEPTH: usize = 64;
+
 /// A runtime value produced by Layer 1 arithmetic expressions in `.ptg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
@@ -124,6 +132,12 @@ impl CheckedProof {
         self.proof.has_contradiction()
     }
 
+    /// Returns plain-English alerts describing every contradiction detected in this
+    /// proof together with the exact step number(s) where each conflict occurs.
+    pub fn contradiction_warnings(&self) -> Vec<String> {
+        self.proof.contradiction_warnings()
+    }
+
     /// Render the underlying verified proof in plain English.
     pub fn render(&self) -> String {
         self.proof.render()
@@ -158,8 +172,16 @@ pub fn run_source(source: &str) -> LangResult<RunReport> {
 
 /// Execute a parsed `.ptg` [`Program`].
 pub fn eval_program(program: &Program) -> LangResult<RunReport> {
-    let (report, _) = eval_program_with_notes(program)?;
-    Ok(report)
+    let mut env = Env::new(false, false)?;
+    for stmt in &program.statements {
+        env.exec_stmt(stmt)?;
+    }
+    Ok(RunReport {
+        outputs: env.outputs,
+        bindings: env.globals,
+        proofs: env.proofs,
+        checks_passed: env.checks_passed,
+    })
 }
 
 /// Inline or multi-line evaluation note recorded for `ptg expand`.
@@ -173,7 +195,7 @@ pub(crate) enum StmtNote {
 /// Execute a parsed `.ptg` [`Program`] while also collecting inline arithmetic notes
 /// for `ptg expand`.
 pub(crate) fn eval_program_with_notes(program: &Program) -> LangResult<(RunReport, Vec<StmtNote>)> {
-    let mut env = Env::new(false)?;
+    let mut env = Env::new(false, true)?;
     let mut notes = Vec::with_capacity(program.statements.len());
     for stmt in &program.statements {
         notes.push(env.exec_stmt(stmt)?);
@@ -198,7 +220,7 @@ impl Session {
     /// Start a fresh interactive Pythagoras session with `"Grained Arithmetic"` loaded.
     pub fn new() -> LangResult<Self> {
         Ok(Self {
-            env: Env::new(true)?,
+            env: Env::new(true, true)?,
         })
     }
 
@@ -261,6 +283,7 @@ struct FnDef {
 
 struct Env {
     interactive: bool,
+    collect_notes: bool,
     grain_table: Option<GrainTable>,
     has_run_arith: bool,
     used_grains: BTreeSet<String>,
@@ -277,13 +300,14 @@ struct Env {
 }
 
 impl Env {
-    fn new(interactive: bool) -> LangResult<Self> {
+    fn new(interactive: bool, collect_notes: bool) -> LangResult<Self> {
         let mut spaces = BTreeMap::new();
         let default_arith = grained_arithmetic_space()
             .map_err(|e| LangError::new(format!("Failed to load built-in space: {e}")))?;
         spaces.insert(default_arith.name().to_string(), default_arith);
         Ok(Self {
             interactive,
+            collect_notes,
             grain_table: None,
             has_run_arith: false,
             used_grains: BTreeSet::new(),
@@ -403,7 +427,11 @@ impl Env {
                         ),
                     ));
                 }
-                let (val, note) = self.eval_arith_traced(expr)?;
+                let (val, note) = if self.collect_notes {
+                    self.eval_arith_traced(expr)?
+                } else {
+                    (self.eval_arith(expr)?, StmtNote::None)
+                };
                 self.has_run_arith = true;
                 collect_expr_grains(expr, &mut self.used_grains);
                 self.globals.insert(name.clone(), val);
@@ -486,7 +514,11 @@ impl Env {
                 collect_expr_grains(expr, &mut self.used_grains);
                 let text = val.to_string();
                 self.outputs.push(text.clone());
-                Ok(StmtNote::Inline(format!("prints: {text}")))
+                if self.collect_notes {
+                    Ok(StmtNote::Inline(format!("prints: {text}")))
+                } else {
+                    Ok(StmtNote::None)
+                }
             }
             Stmt::Check { line, check } => {
                 let note = self.exec_check(*line, check)?;
@@ -830,38 +862,43 @@ impl Env {
                 var,
                 body,
             } => {
+                self.tick_step(*line)?;
                 let mut trace = Vec::new();
                 let final_val =
                     self.eval_repeat(*line, times, start, var, body, Some(&mut trace))?;
                 Ok((final_val, StmtNote::Lines(trace)))
             }
-            ArithExpr::Simplify { line, inner } => match self.eval_arith(inner)? {
-                Value::Ratio(r) => {
-                    let sign_flipped = r.denominator().is_negative();
-                    let (reduced, dropped) = r.simplify();
-                    let note = if dropped == Count::one() {
-                        if sign_flipped {
-                            format!("= {reduced} (normalized sign)")
+            ArithExpr::Simplify { line, inner } => {
+                self.tick_step(*line)?;
+                match self.eval_arith(inner)? {
+                    Value::Ratio(r) => {
+                        let sign_flipped = r.denominator().is_negative();
+                        let (reduced, dropped) = r.simplify();
+                        let note = if dropped == Count::one() {
+                            if sign_flipped {
+                                format!("= {reduced} (normalized sign)")
+                            } else {
+                                format!("= {reduced} (already reduced)")
+                            }
+                        } else if sign_flipped {
+                            format!("= {reduced} (dropped factor: {dropped}, normalized sign)")
                         } else {
-                            format!("= {reduced} (already reduced)")
-                        }
-                    } else if sign_flipped {
-                        format!("= {reduced} (dropped factor: {dropped}, normalized sign)")
-                    } else {
-                        format!("= {reduced} (dropped factor: {dropped})")
-                    };
-                    Ok((Value::Ratio(reduced), StmtNote::Inline(note)))
+                            format!("= {reduced} (dropped factor: {dropped})")
+                        };
+                        Ok((Value::Ratio(reduced), StmtNote::Inline(note)))
+                    }
+                    other => Err(LangError::at(
+                        *line,
+                        format!("`simplify` expects a ratio, but got ({other})."),
+                    )),
                 }
-                other => Err(LangError::at(
-                    *line,
-                    format!("`simplify` expects a ratio, but got ({other})."),
-                )),
-            },
+            }
             ArithExpr::Cancel {
                 line,
                 factor,
                 ratio,
             } => {
+                self.tick_step(*line)?;
                 let f_val = self.eval_arith(factor)?;
                 let r_val = self.eval_arith(ratio)?;
                 let (Value::Amount(amt), Value::Ratio(r)) = (&f_val, &r_val) else {
@@ -879,6 +916,7 @@ impl Env {
                 Ok((Value::Ratio(cancelled), StmtNote::Inline(note)))
             }
             ArithExpr::Add { line, left, right } | ArithExpr::Sub { line, left, right } => {
+                self.tick_step(*line)?;
                 let is_add = matches!(expr, ArithExpr::Add { .. });
                 let op_sym = if is_add { "+" } else { "-" };
                 let l_val = self.eval_arith(left)?;
@@ -886,12 +924,12 @@ impl Env {
                 let resolved_changed =
                     grained_was_converted(left, &l_val) || grained_was_converted(right, &r_val);
                 let l_str = if resolved_changed {
-                    l_val.to_string()
+                    format_traced_operand(&l_val)
                 } else {
                     String::new()
                 };
                 let r_str = if resolved_changed {
-                    r_val.to_string()
+                    format_traced_operand(&r_val)
                 } else {
                     String::new()
                 };
@@ -1092,7 +1130,7 @@ impl Env {
                 else_branch,
             } => self.eval_if(*line, cond, then_branch, else_branch),
             ArithExpr::Call { line, name, args } => self.eval_call(*line, name, args),
-            ArithExpr::List { items, .. } => self.eval_list(items),
+            ArithExpr::List { line, items } => self.eval_list(*line, items),
             ArithExpr::Index {
                 line,
                 target,
@@ -1174,12 +1212,12 @@ impl Env {
         }
     }
 
-    fn eval_list(&mut self, items: &[ArithExpr]) -> LangResult<Value> {
+    fn eval_list(&mut self, line: usize, items: &[ArithExpr]) -> LangResult<Value> {
         let mut evaluated = Vec::with_capacity(items.len());
         for item in items {
             evaluated.push(self.eval_arith(item)?);
         }
-        Ok(Value::List(Rc::new(evaluated)))
+        make_list(line, evaluated)
     }
 
     fn eval_measure(
@@ -1339,7 +1377,7 @@ impl Env {
         if let Some(e) = err_opt {
             return Err(e);
         }
-        Ok(Value::List(Rc::new(out)))
+        make_list(line, out)
     }
 
     fn eval_zip(
@@ -1384,10 +1422,18 @@ impl Env {
         if let Some(e) = err_opt {
             return Err(e);
         }
-        Ok(Value::List(Rc::new(out)))
+        make_list(line, out)
     }
 
     fn eval_call(&mut self, line: usize, name: &str, args: &[ArithExpr]) -> LangResult<Value> {
+        if self.call_stack.len() >= MAX_CALL_DEPTH {
+            return Err(LangError::at(
+                line,
+                format!(
+                    "Function call depth exceeds the safety limit of {MAX_CALL_DEPTH} nested calls."
+                ),
+            ));
+        }
         let Some(def) = self.functions.get(name).cloned() else {
             return Err(LangError::at(
                 line,
@@ -1532,6 +1578,19 @@ impl Env {
     }
 
     fn exec_proof(&mut self, decl: &ProofDecl) -> LangResult<()> {
+        if decl.goals.is_empty() {
+            return Err(LangError::at(
+                decl.line,
+                "A proof must state at least one goal after `prove`.",
+            ));
+        }
+        if decl.conclusions.is_empty() {
+            return Err(LangError::at(
+                decl.line,
+                "A proof must end with a `Conclusion:` clause citing which line proved each goal.",
+            ));
+        }
+        validate_step_numbers(&decl.steps)?;
         let Some(space) = self.spaces.get(&decl.space_name) else {
             return Err(LangError::at(
                 decl.line,
@@ -1723,7 +1782,7 @@ fn apply_add(line: usize, left: Value, right: Value) -> LangResult<Value> {
             for (x, y) in a.iter().zip(b.iter()) {
                 out.push(apply_add(line, x.clone(), y.clone())?);
             }
-            Ok(Value::List(Rc::new(out)))
+            make_list(line, out)
         }
         (Value::Difference(d), Value::Amount(a)) => Err(LangError::at(
             line,
@@ -1802,7 +1861,7 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
             for (x, y) in a.iter().zip(b.iter()) {
                 out.push(apply_sub(line, x.clone(), y.clone())?);
             }
-            Ok(Value::List(Rc::new(out)))
+            make_list(line, out)
         }
         (Value::Difference(d), Value::Amount(a)) => Err(LangError::at(
             line,
@@ -2091,12 +2150,13 @@ fn values_equal(line: usize, op: &str, left: &Value, right: &Value) -> LangResul
             if a.len() != b.len() {
                 return Ok(false);
             }
+            let mut all_equal = true;
             for (x, y) in a.iter().zip(b.iter()) {
                 if !values_equal(line, op, x, y)? {
-                    return Ok(false);
+                    all_equal = false;
                 }
             }
-            Ok(true)
+            Ok(all_equal)
         }
         _ => Ok(left == right),
     }
@@ -2169,6 +2229,73 @@ fn compare_values(line: usize, left: &Value, right: &Value) -> LangResult<Orderi
             format!("Cannot order ({a}) and ({b})."),
         )),
     }
+}
+
+fn format_traced_operand(val: &Value) -> String {
+    let needs_parens = match val {
+        Value::Amount(a) => a.terms().len() > 1,
+        Value::Difference(_) | Value::Ratio(_) | Value::Extension(_) => true,
+        _ => false,
+    };
+    if needs_parens {
+        format!("({val})")
+    } else {
+        val.to_string()
+    }
+}
+
+fn value_nesting_depth(val: &Value, memo: &mut BTreeMap<usize, usize>) -> usize {
+    let Value::List(items) = val else {
+        return 0;
+    };
+    let key = Rc::as_ptr(items) as usize;
+    if let Some(&cached) = memo.get(&key) {
+        return cached;
+    }
+    let mut max_child = 0usize;
+    for item in items.iter() {
+        let d = value_nesting_depth(item, memo);
+        if d > max_child {
+            max_child = d;
+        }
+    }
+    let depth = max_child.saturating_add(1);
+    memo.insert(key, depth);
+    depth
+}
+
+fn make_list(line: usize, items: Vec<Value>) -> LangResult<Value> {
+    let mut memo = BTreeMap::new();
+    let mut max_child = 0usize;
+    for item in &items {
+        let d = value_nesting_depth(item, &mut memo);
+        if d > max_child {
+            max_child = d;
+        }
+    }
+    if max_child.saturating_add(1) > MAX_VALUE_DEPTH {
+        return Err(LangError::at(
+            line,
+            format!("List nesting depth exceeds the safety limit of {MAX_VALUE_DEPTH}."),
+        ));
+    }
+    Ok(Value::List(Rc::new(items)))
+}
+
+fn validate_step_numbers(steps: &[NumberedStep]) -> LangResult<()> {
+    for (idx, step) in steps.iter().enumerate() {
+        let expected = idx.saturating_add(1);
+        if step.number != expected {
+            return Err(LangError::at(
+                step.line,
+                format!("Expected step {expected}., but found step {}.", step.number),
+            ));
+        }
+        if let ProofReason::Contradiction { steps: sub, .. } = &step.reason {
+            validate_step_numbers(sub)?;
+        }
+    }
+    Ok(())
 }
 
 fn grained_was_converted(expr: &ArithExpr, evaluated: &Value) -> bool {

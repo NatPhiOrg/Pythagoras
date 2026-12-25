@@ -75,8 +75,26 @@ fn amounts_differences_and_directions_keep_grains_distinct() {
     assert_eq!(down.direction(), Some(Direction::Down));
 
     let same = four_a.difference(&four_a);
-    assert_eq!(same.to_string(), "0a");
+    assert_eq!(same.to_string(), "+0a");
     assert_eq!(same.direction(), Some(Direction::Same));
+    assert_eq!(Difference::zero().to_string(), "+0");
+    assert_eq!(
+        Difference::grain(0i64, "px")
+            .unwrap()
+            .add(&Difference::grain(2i64, "tick").unwrap())
+            .to_string(),
+        "+0px + 2tick"
+    );
+    assert_ne!(
+        Difference::grain(0i64, "px")
+            .unwrap()
+            .add(&Difference::grain(2i64, "tick").unwrap())
+            .to_string(),
+        Amount::grain(0u64, "px")
+            .unwrap()
+            .add(&Amount::grain(2u64, "tick").unwrap())
+            .to_string()
+    );
 
     // Option A: every zero preserves its grain (including multi-grain zeros and sums).
     let zero_px = Amount::grain(0u64, "px").unwrap();

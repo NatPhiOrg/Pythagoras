@@ -14,7 +14,7 @@ use crate::ast::{
     ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceItem, StepRef, Stmt,
 };
 use crate::error::LangResult;
-use crate::eval::{eval_program_with_notes, CheckedProof, StmtNote};
+use crate::eval::{eval_program, eval_program_with_notes, CheckedProof, StmtNote};
 use crate::parser::parse;
 
 /// Verify `source` and return the full human-readable (expanded) `.ptg` version,
@@ -30,8 +30,8 @@ pub fn expand_source(source: &str) -> LangResult<String> {
 /// per-step claims and inline notes removed. The output remains a valid, checkable `.ptg` file.
 pub fn compact_source(source: &str) -> LangResult<String> {
     let program = parse(source)?;
-    let (report, notes) = eval_program_with_notes(&program)?;
-    Ok(render_program(&program, &report.proofs, &notes, false))
+    let report = eval_program(&program)?;
+    Ok(render_program(&program, &report.proofs, &[], false))
 }
 
 fn render_program(
@@ -284,6 +284,17 @@ fn fmt_proof_decl(decl: &ProofDecl, verified: &VerifiedProof, expanded: bool) ->
     let mut lines = Vec::new();
 
     if expanded {
+        let warnings = verified.contradiction_warnings();
+        if !warnings.is_empty() {
+            lines.push(
+                "# WARNING: Contradiction detected in this proof's premises or space rules:"
+                    .to_string(),
+            );
+            for w in warnings {
+                lines.push(format!("# WARNING:   - {w}"));
+            }
+            lines.push(String::new());
+        }
         append_glossary(decl, verified, &mut lines);
     }
 

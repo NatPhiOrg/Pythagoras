@@ -208,8 +208,25 @@ fn main() -> ExitCode {
                         }
                     }
                     let conflicts = report.contradiction_count();
+                    if conflicts > 0 {
+                        eprintln!(
+                            "CONTRADICTION ALERT ({path}): {conflicts} proof(s) found a contradiction in their premises or space rules:"
+                        );
+                        for checked in &report.proofs {
+                            if checked.has_contradiction() {
+                                let title = checked.proof().title();
+                                let space = checked.proof().space().name();
+                                for warning in checked.contradiction_warnings() {
+                                    eprintln!(
+                                        "  - proof \"{title}\" in space \"{space}\": {warning}"
+                                    );
+                                }
+                            }
+                        }
+                        return ExitCode::FAILURE;
+                    }
                     println!(
-                        "OK ({path}): {} check(s) passed, {} proof(s) verified ({conflicts} contradiction(s)).",
+                        "OK ({path}): {} check(s) passed, {} proof(s) verified (0 contradiction(s)).",
                         report.checks_passed,
                         report.proofs.len()
                     );

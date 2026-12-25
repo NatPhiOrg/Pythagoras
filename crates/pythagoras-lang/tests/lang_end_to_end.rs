@@ -815,6 +815,216 @@ fn grained_arithmetic_space_verifies_explicit_laws_and_cancellation_in_layer_zer
 }
 
 #[test]
+fn review_iv_limits_formatting_contradictions_and_hygiene_regressions() {
+    // 1. Expand comment parenthesizes multi-term operands in binary subtraction (no false equation).
+    let sub_src = r#"
+        grains {
+          base mm
+          base tick
+          1cm = 10mm
+        }
+        let d = 1cm - (2mm + 3tick)
+    "#;
+    let expanded = expand_source(sub_src).unwrap();
+    assert!(
+        expanded.contains("= 10mm - (2mm + 3tick) = +8mm - 3tick"),
+        "Expected parenthesized right operand in expand output, got:\n{expanded}"
+    );
+    assert!(
+        !expanded.contains("10mm - 2mm + 3tick"),
+        "False unparenthesized intermediate equation appeared:\n{expanded}"
+    );
+
+    // 2. Difference always displays its leading sign (+0, +0px, +0px + 2tick), distinct from Amount.
+    let diff_src = r#"
+        show 0
+        show 0 - 0
+        show 0px
+        show 1px - 1px
+        show 0px + 2tick
+        show (+0px) + (+2tick)
+    "#;
+    let diff_report = run_source(diff_src).unwrap();
+    assert_eq!(
+        diff_report.outputs,
+        vec!["0", "+0", "0px", "+0px", "0px + 2tick", "+0px + 2tick"]
+    );
+
+    // 3. Contradiction warnings surface in `expand_source` (preserving round-trip) and make
+    //    `ptg check` exit non-zero with exact step alerts.
+    let broken_src = r#"
+        space "BrokenSpace" starts with "Grained Arithmetic" {
+          rule collapse: 0 = 1
+        }
+        prove (0 != 0) in "BrokenSpace" {
+          1. 0 != 0  by contradiction assuming 0 = 0 {
+            1. 0 = 1   by collapse
+            2. 0 != 1  by zero_isnt_one
+            3. contradiction  by conflict on lines 1, 2
+          }
+          Conclusion: (0 != 0) from line 1
+        }
+    "#;
+    let broken_expanded = expand_source(broken_src).unwrap();
+    assert!(
+        broken_expanded.contains("# WARNING: Contradiction detected")
+            && broken_expanded.contains("step 1"),
+        "Expected contradiction warning in expanded output, got:\n{broken_expanded}"
+    );
+    // Expanded output with `# WARNING:` comments must still parse and verify cleanly.
+    let re_report = run_source(&broken_expanded).unwrap();
+    assert_eq!(re_report.contradiction_count(), 1);
+
+    let tmp_dir = std::env::temp_dir();
+    let broken_file = tmp_dir.join(format!("pythagoras_broken_{}.ptg", std::process::id()));
+    std::fs::write(&broken_file, broken_src).unwrap();
+    let bin = env!("CARGO_BIN_EXE_ptg");
+    let check_out = std::process::Command::new(bin)
+        .args(["check", broken_file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&broken_file);
+    assert!(
+        !check_out.status.success(),
+        "`ptg check` must exit non-zero on contradictions"
+    );
+    let stderr = String::from_utf8_lossy(&check_out.stderr);
+    assert!(
+        stderr.contains("CONTRADICTION ALERT") && stderr.contains("step 1"),
+        "Expected CONTRADICTION ALERT with step location on stderr, got:\n{stderr}"
+    );
+
+    // 4. Runtime list depth cap stops `x -> [x]` and DAG `x -> [x, x]` cleanly without stack overflow.
+    let deep_list_err = run_source("show repeat 60000 times from 0 with x -> [x]\n").unwrap_err();
+    assert!(
+        deep_list_err.to_string().contains("List nesting depth"),
+        "Unexpected error: {deep_list_err}"
+    );
+    let dag_list_err = run_source("show repeat 80 times from 0 with x -> [x, x]\n").unwrap_err();
+    assert!(
+        dag_list_err.to_string().contains("List nesting depth"),
+        "Unexpected error: {dag_list_err}"
+    );
+
+    // 5. Symbolic expression depth & contradiction subproof nesting caps prevent stack overflow.
+    let deep_prefix = format!(
+        "space \"S\" {{\n  kind T\n  symbols:\n    a : T\n  op prefix - : (T) -> T\n  rule r: {}a = a\n}}\n",
+        "- ".repeat(300)
+    );
+    assert!(run_source(&deep_prefix)
+        .unwrap_err()
+        .to_string()
+        .contains("too many chained or nested"));
+
+    let mut deep_call = "a".to_string();
+    for _ in 0..300 {
+        deep_call = format!("f({deep_call})");
+    }
+    let deep_sym_call = format!(
+        "space \"S\" {{\n  kind T\n  symbols:\n    a : T\n  op call f : (T) -> T\n  rule r: {deep_call} = a\n}}\n"
+    );
+    assert!(run_source(&deep_sym_call)
+        .unwrap_err()
+        .to_string()
+        .contains("too many chained or nested"));
+
+    let mut deep_sub = String::from("prove (0 != 1) in \"Grained Arithmetic\" {\n");
+    for _ in 0..70 {
+        deep_sub.push_str("1. by contradiction assuming 0 = 1 {\n");
+    }
+    deep_sub.push_str("1. by zero_isnt_one\n");
+    for _ in 0..70 {
+        deep_sub.push_str("}\n");
+    }
+    deep_sub.push_str("Conclusion: from 1\n}\n");
+    assert!(run_source(&deep_sub)
+        .unwrap_err()
+        .to_string()
+        .contains("Contradiction subproof nesting"));
+
+    // 6. Acyclic function call chain depth cap stops stack overflow cleanly.
+    let mut chain_src = String::from("define f0(x) = x + 1\n");
+    for i in 1..=70 {
+        chain_src.push_str(&format!("define f{i}(x) = f{}(x)\n", i - 1));
+    }
+    chain_src.push_str("show f70(0)\n");
+    let call_err = run_source(&chain_src).unwrap_err();
+    assert!(
+        call_err.to_string().contains("Function call depth"),
+        "Unexpected error: {call_err}"
+    );
+
+    // 7. Parser/formatter op-name hygiene rejects unroundtrippable declarations.
+    let bad_call_op =
+        run_source("space \"S\" {\n  kind K\n  op call + : (K, K) -> K\n}\n").unwrap_err();
+    assert!(bad_call_op
+        .to_string()
+        .contains("`op call` requires a word name"));
+
+    let bad_prefix_op =
+        run_source("space \"S\" {\n  kind K\n  op prefix + : (K) -> K\n}\n").unwrap_err();
+    assert!(bad_prefix_op.to_string().contains("`op prefix` requires"));
+
+    let bad_infix_op =
+        run_source("space \"S\" {\n  kind K\n  op infix in : (K, K) -> K\n}\n").unwrap_err();
+    assert!(bad_infix_op
+        .to_string()
+        .contains("separates proof or space clauses"));
+
+    // 8. List equality checks element kinds across all positions without short-circuiting.
+    let list_kind_err = run_source("check [1, 1] != [2, +1]\n").unwrap_err();
+    assert!(
+        list_kind_err
+            .to_string()
+            .contains("Cannot compare amount (1) with difference (+1)"),
+        "Unexpected error: {list_kind_err}"
+    );
+
+    // 9. Reserved proof reason names & reserved keywords in space declarations are rejected.
+    let bad_rule =
+        run_source("space \"S\" {\n  kind K\n  symbols:\n    a : K\n  rule same: a = a\n}\n")
+            .unwrap_err();
+    assert!(bad_rule.to_string().contains("built-in proof step"));
+
+    let bad_var =
+        run_source("space \"S\" {\n  kind K\n  rule r (let: K): let = let\n}\n").unwrap_err();
+    assert!(bad_var.to_string().contains("reserved keyword"));
+
+    let bad_sym = run_source("space \"S\" {\n  kind K\n  symbols:\n    let : K\n}\n").unwrap_err();
+    assert!(bad_sym.to_string().contains("reserved keyword"));
+
+    // 10. `let` and `show` enforce the exact same step budget in `run_source` and `expand_source`.
+    let let_budget_err =
+        run_source("let v = repeat 999999 times from 0 with x -> +x\n").unwrap_err();
+    let show_budget_err = run_source("show repeat 999999 times from 0 with x -> +x\n").unwrap_err();
+    let expand_budget_err =
+        expand_source("let v = repeat 999999 times from 0 with x -> +x\n").unwrap_err();
+    assert!(let_budget_err.to_string().contains("Calculation stopped"));
+    assert!(show_budget_err.to_string().contains("Calculation stopped"));
+    assert!(expand_budget_err
+        .to_string()
+        .contains("Calculation stopped"));
+
+    // 11. Direct `eval_program` enforces non-empty goals/conclusions even on mutated ASTs.
+    let valid_proof = r#"
+        prove (0 = 0) in "Grained Arithmetic" {
+          1. 0 = 0  by same
+          Conclusion: (0 = 0) from line 1
+        }
+    "#;
+    let mut mutated = pythagoras_lang::parse(valid_proof).unwrap();
+    if let pythagoras_lang::ast::Stmt::Proof(ref mut decl) = mutated.statements[0] {
+        decl.goals.clear();
+        decl.conclusions.clear();
+    }
+    let ast_err = pythagoras_lang::eval_program(&mutated).unwrap_err();
+    assert!(
+        ast_err.to_string().contains("at least one goal"),
+        "Unexpected error: {ast_err}"
+    );
+}
+
+#[test]
 fn lang_source_contains_zero_float_types() {
     let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in fs::read_dir(&src_dir).unwrap() {

@@ -379,6 +379,12 @@ impl VerifiedProof {
             .collect()
     }
 
+    /// Returns plain-English alerts describing every contradiction detected in this
+    /// proof together with the exact step number(s) where each conflict occurs.
+    pub fn contradiction_warnings(&self) -> Vec<String> {
+        contradiction_warnings(&self.steps)
+    }
+
     /// Render the verified proof step-by-step in plain English using its checked [`Space`].
     pub fn render(&self) -> String {
         let mut lines = Vec::with_capacity(self.steps.len().saturating_add(4));
@@ -388,7 +394,7 @@ impl VerifiedProof {
             sanitize_header(self.space.name()),
         ));
 
-        for warning in contradiction_warnings(&self.steps) {
+        for warning in self.contradiction_warnings() {
             lines.push(format!("  WARNING: {warning}"));
         }
 

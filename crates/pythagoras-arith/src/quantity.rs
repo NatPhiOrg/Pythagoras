@@ -197,10 +197,12 @@ impl fmt::Display for Amount {
     }
 }
 
-/// A signed per-grain directed change (`0`, `0px`, `+1a`, `-1a`, `-1a + 1b`).
+/// A signed per-grain directed change (`+0`, `+0px`, `+1a`, `-1a`, `-1a + 1b`).
 ///
 /// Every unit present in a `Difference` is preserved explicitly even at count `0`,
-/// so `4a - 4a = 0a` and `0px + 0tick = 0px + 0tick`.
+/// and every `Difference` always displays a leading `+` or `-` sign so it stays
+/// visually distinct from a non-negative [`Amount`] (`4a - 4a = +0a`,
+/// `(+0px) + (+2tick) = +0px + 2tick`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Difference {
     terms: BTreeMap<Unit, SignedCount>,
@@ -213,7 +215,7 @@ impl Default for Difference {
 }
 
 impl Difference {
-    /// Bare dimensionless zero difference (`0`, direction [`Direction::Same`]).
+    /// Bare dimensionless zero difference (`+0`, direction [`Direction::Same`]).
     pub fn zero() -> Self {
         Self::of(SignedCount::zero(), Unit::bare())
     }
@@ -379,17 +381,15 @@ impl From<&Difference> for Difference {
 impl fmt::Display for Difference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.terms.is_empty() {
-            return write!(f, "0");
+            return write!(f, "+0");
         }
         for (idx, (unit, count)) in self.terms.iter().enumerate() {
             let body = format_term(count.magnitude(), unit);
             if idx == 0 {
                 if count.is_negative() {
                     write!(f, "-{body}")?;
-                } else if count.is_positive() {
-                    write!(f, "+{body}")?;
                 } else {
-                    write!(f, "{body}")?;
+                    write!(f, "+{body}")?;
                 }
             } else if count.is_negative() {
                 write!(f, " - {body}")?;

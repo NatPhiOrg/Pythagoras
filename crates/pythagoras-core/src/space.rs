@@ -491,9 +491,9 @@ impl Space {
     /// Format an expression for humans using declared notations and explicit parentheses.
     pub fn format_expr(&self, expr: &Expression) -> String {
         match expr {
-            Expression::Symbol(name) | Expression::Variable(name) => format_atom(name),
+            Expression::Symbol(name) | Expression::Variable(name) => self.format_symbol_name(name),
             Expression::Combine { op, args } => {
-                let op_display = format_atom(op);
+                let op_display = format_op_name(op);
                 let notation = self.ops.get(op).map_or(Notation::Call, |o| o.notation);
                 match (notation, args.as_slice()) {
                     (Notation::Infix, [left, right]) => {
@@ -504,11 +504,7 @@ impl Space {
                         )
                     }
                     (Notation::Prefix, [inner]) => {
-                        let word_prefix = op_display
-                            .chars()
-                            .last()
-                            .is_some_and(|c| c.is_alphanumeric() || c == '_');
-                        if word_prefix {
+                        if is_word_prefix(&op_display) {
                             format!("{op_display}({})", self.format_expr(inner))
                         } else {
                             format!("{op_display}{}", self.format_grouped(inner))
@@ -533,9 +529,37 @@ impl Space {
             s
         }
     }
+
+    fn format_symbol_name(&self, name: &str) -> String {
+        let clashes_with_prefix = self.ops.values().any(|decl| {
+            decl.notation == Notation::Prefix
+                && !decl.name.is_empty()
+                && !is_word_prefix(&decl.name)
+                && name.starts_with(&decl.name)
+        });
+        let needs_quotes = name.is_empty()
+            || clashes_with_prefix
+            || name.chars().any(|c| {
+                c.is_whitespace()
+                    || c.is_control()
+                    || matches!(c, '"' | '(' | ')' | ',' | '=' | '!' | '+' | '-' | '*' | '/')
+            });
+        if needs_quotes {
+            format!("{name:?}")
+        } else {
+            name.to_string()
+        }
+    }
 }
 
-fn format_atom(name: &str) -> String {
+fn is_word_prefix(op_display: &str) -> bool {
+    op_display
+        .chars()
+        .last()
+        .is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
+fn format_op_name(name: &str) -> String {
     let needs_quotes = name != name.trim()
         || name
             .chars()

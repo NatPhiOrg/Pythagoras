@@ -1011,19 +1011,31 @@ fn word_prefix_renders_unambiguously_and_independent_subproof_conflicts_are_flag
     s.add_kind("T").unwrap();
     s.add_symbol("a", "T").unwrap();
     s.add_symbol("nega", "T").unwrap();
+    s.add_symbol("-a", "T").unwrap();
+    s.add_symbol("~a", "T").unwrap();
     s.add_op("neg", vec!["T".into()], "T", Notation::Prefix)
         .unwrap();
     s.add_op("-", vec!["T".into()], "T", Notation::Prefix)
         .unwrap();
+    s.add_op("~", vec!["T".into()], "T", Notation::Prefix)
+        .unwrap();
 
     let neg_a = Expression::unary("neg", Expression::symbol("a"));
     let minus_a = Expression::unary("-", Expression::symbol("a"));
+    let tilde_a = Expression::unary("~", Expression::symbol("a"));
+    let lit_minus_a = Expression::symbol("-a");
+    let lit_tilde_a = Expression::symbol("~a");
     assert_eq!(s.format_expr(&neg_a), "neg(a)");
     assert_eq!(s.format_expr(&minus_a), "-a");
+    assert_eq!(s.format_expr(&tilde_a), "~a");
+    assert_eq!(s.format_expr(&lit_minus_a), "\"-a\"");
+    assert_eq!(s.format_expr(&lit_tilde_a), "\"~a\"");
     assert_ne!(
         s.format_expr(&neg_a),
         s.format_expr(&Expression::symbol("nega"))
     );
+    assert_ne!(s.format_expr(&minus_a), s.format_expr(&lit_minus_a));
+    assert_ne!(s.format_expr(&tilde_a), s.format_expr(&lit_tilde_a));
 
     // 2. An assumption-independent conflict inside ProveDistinct is surfaced loudly.
     let mut broken = Space::new("Broken");
@@ -1059,6 +1071,11 @@ fn word_prefix_renders_unambiguously_and_independent_subproof_conflicts_are_flag
     let verified = verify_proof(&broken, &script).unwrap();
     assert!(verified.steps()[0].has_independent_conflict());
     assert!(verified.has_contradiction());
+    let warnings = verified.contradiction_warnings();
+    assert!(!warnings.is_empty());
+    assert!(warnings
+        .iter()
+        .any(|w| w.contains("step 1") && w.contains("without using its assumption")));
     assert!(verified
         .render()
         .contains("derived a conflict without using its assumption"));

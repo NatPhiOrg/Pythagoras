@@ -16,6 +16,9 @@ use crate::lexer::{lex, Token, TokenKind};
 /// overflowing the call stack.
 const MAX_EXPR_DEPTH: usize = 256;
 
+/// Maximum nesting depth of `by contradiction` subproof blocks.
+const MAX_SUBPROOF_DEPTH: usize = 64;
+
 /// Parse a complete `.ptg` source string into a [`Program`].
 pub fn parse(source: &str) -> LangResult<Program> {
     let tokens = lex(source)?;
@@ -23,6 +26,7 @@ pub fn parse(source: &str) -> LangResult<Program> {
         tokens,
         pos: 0,
         expr_depth: 0,
+        subproof_depth: 0,
     };
     parser.parse_program()
 }
@@ -41,6 +45,7 @@ pub(crate) fn parse_repl_input(source: &str) -> LangResult<ReplInput> {
         tokens,
         pos: 0,
         expr_depth: 0,
+        subproof_depth: 0,
     };
     parser.skip_newlines();
     if matches!(parser.peek().kind, TokenKind::Eof) {
@@ -123,10 +128,25 @@ fn is_reserved_word(word: &str) -> bool {
     )
 }
 
+fn is_reserved_proof_reason(word: &str) -> bool {
+    matches!(
+        word,
+        "same" | "flip" | "chain" | "replace" | "tree" | "conflict" | "contradiction"
+    )
+}
+
+fn is_reserved_infix_word(word: &str) -> bool {
+    matches!(
+        word,
+        "and" | "assuming" | "because" | "by" | "for" | "from" | "has" | "in"
+    )
+}
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     expr_depth: usize,
+    subproof_depth: usize,
 }
 
 impl Parser {
@@ -1067,7 +1087,7 @@ impl Parser {
                         "Expected operation style: `infix`, `prefix`, or `call` after `op`.",
                     ));
                 };
-                let op_name = self.expect_op_name()?;
+                let op_name = self.expect_op_name_for(notation)?;
                 self.expect_token(TokenKind::Colon, "':'")?;
                 self.expect_token(TokenKind::LParen, "'('")?;
                 let inputs = if matches!(self.peek().kind, TokenKind::RParen) {
@@ -1119,7 +1139,16 @@ impl Parser {
     }
 
     fn parse_space_rule(&mut self, line: usize, must_be_distinct: bool) -> LangResult<SpaceItem> {
-        let name = self.expect_ident("rule name")?;
+        let name_line = self.line();
+        let name = self.expect_binding_name("rule name")?;
+        if is_reserved_proof_reason(&name) {
+            return Err(LangError::at(
+                name_line,
+                format!(
+                    "Cannot name a rule \"{name}\" because \"{name}\" is a built-in proof step."
+                ),
+            ));
+        }
         let vars = if matches!(self.peek().kind, TokenKind::LParen) {
             self.parse_typed_var_list()?
         } else {
@@ -1170,7 +1199,7 @@ impl Parser {
         if !matches!(self.peek().kind, TokenKind::RParen) {
             loop {
                 let vline = self.line();
-                let vname = self.expect_ident("variable name")?;
+                let vname = self.expect_binding_name("variable name")?;
                 self.expect_token(TokenKind::Colon, "':'")?;
                 let vkind = self.expect_ident("variable kind")?;
                 if vars.insert(vname.clone(), vkind).is_some() {
@@ -1206,7 +1235,16 @@ impl Parser {
         loop {
             let tok = self.advance();
             let name = match tok.kind {
-                TokenKind::Word(w) | TokenKind::Int(w) => w,
+                TokenKind::Word(w) => {
+                    if is_reserved_word(&w) || w == "contradiction" {
+                        return Err(LangError::at(
+                            tok.line,
+                            format!("Cannot use reserved keyword \"{w}\" as symbol name."),
+                        ));
+                    }
+                    w
+                }
+                TokenKind::Int(w) => w,
                 TokenKind::Grained { raw, .. } => raw,
                 other => {
                     return Err(LangError::at(
@@ -1228,6 +1266,62 @@ impl Parser {
             }
         }
         Ok(out)
+    }
+
+    fn expect_op_name_for(&mut self, notation: Notation) -> LangResult<String> {
+        let tok = self.advance();
+        match notation {
+            Notation::Call => match tok.kind {
+                TokenKind::Word(w) if w != "contradiction" && w != "if" => Ok(w),
+                TokenKind::Word(w) => Err(LangError::at(
+                    tok.line,
+                    format!(
+                        "Cannot name a call operation \"{w}\" because \"{w}\" is reserved in claims."
+                    ),
+                )),
+                other => Err(LangError::at(
+                    tok.line,
+                    format!(
+                        "`op call` requires a word name (like `effect` or `add`), not {other}. Use `op infix` or `op prefix` for operator symbols."
+                    ),
+                )),
+            },
+            Notation::Prefix => match tok.kind {
+                TokenKind::Minus => Ok("-".into()),
+                TokenKind::SymOp(w) => Ok(w),
+                TokenKind::Word(w) if w != "contradiction" && w != "if" => Ok(w),
+                TokenKind::Word(w) => Err(LangError::at(
+                    tok.line,
+                    format!(
+                        "Cannot name a prefix operation \"{w}\" because \"{w}\" is reserved in claims."
+                    ),
+                )),
+                other => Err(LangError::at(
+                    tok.line,
+                    format!(
+                        "`op prefix` requires `-`, a symbol operator (like `~`), or a word name (like `neg`), not {other}."
+                    ),
+                )),
+            },
+            Notation::Infix => match tok.kind {
+                TokenKind::Plus => Ok("+".into()),
+                TokenKind::Minus => Ok("-".into()),
+                TokenKind::Star => Ok("*".into()),
+                TokenKind::Slash => Ok("/".into()),
+                TokenKind::SymOp(w) => Ok(w),
+                TokenKind::Word(w) if !is_reserved_infix_word(&w) => Ok(w),
+                TokenKind::Word(w) => Err(LangError::at(
+                    tok.line,
+                    format!(
+                        "Cannot use \"{w}\" as an infix operation name because \"{w}\" separates proof or space clauses."
+                    ),
+                )),
+                other => Err(LangError::at(
+                    tok.line,
+                    format!("Expected an infix operation name or symbol, but found {other}."),
+                )),
+            },
+        }
     }
 
     fn expect_op_name(&mut self) -> LangResult<String> {
@@ -1269,6 +1363,15 @@ impl Parser {
     /// Unparenthesized chains of two infix operations (such as `A + B + C`) are
     /// rejected with a plain-English error so grouping is never assumed.
     fn parse_space_expr(&mut self, stop_at_then: bool) -> LangResult<SpaceExpr> {
+        let line = self.line();
+        self.check_expr_depth(line, 1)?;
+        self.expr_depth = self.expr_depth.saturating_add(1);
+        let result = self.parse_space_expr_inner(stop_at_then);
+        self.expr_depth = self.expr_depth.saturating_sub(1);
+        result
+    }
+
+    fn parse_space_expr_inner(&mut self, stop_at_then: bool) -> LangResult<SpaceExpr> {
         let left = self.parse_space_term()?;
         let Some(op) = self.peek_space_infix_op(stop_at_then) else {
             return Ok(left);
@@ -1301,16 +1404,7 @@ impl Parser {
             TokenKind::Slash => Some("/".into()),
             TokenKind::SymOp(s) => Some(s.clone()),
             TokenKind::Word(w) => {
-                if w == "and"
-                    || w == "assuming"
-                    || w == "because"
-                    || w == "by"
-                    || w == "for"
-                    || w == "from"
-                    || w == "has"
-                    || w == "in"
-                    || (stop_at_then && w == "then")
-                {
+                if is_reserved_infix_word(w) || (stop_at_then && w == "then") {
                     None
                 } else {
                     Some(w.clone())
@@ -1321,26 +1415,39 @@ impl Parser {
     }
 
     fn parse_space_term(&mut self) -> LangResult<SpaceExpr> {
-        match &self.peek().kind {
-            TokenKind::Minus => {
-                self.advance();
-                let arg = self.parse_space_term()?;
-                return Ok(SpaceExpr::Prefix {
-                    op: "-".into(),
-                    arg: Box::new(arg),
-                });
+        let mut prefixes: Vec<String> = Vec::new();
+        loop {
+            let line = self.line();
+            match &self.peek().kind {
+                TokenKind::Minus => {
+                    self.advance();
+                    prefixes.push("-".into());
+                    self.check_expr_depth(line, prefixes.len())?;
+                }
+                TokenKind::SymOp(op) => {
+                    let op = op.clone();
+                    self.advance();
+                    prefixes.push(op);
+                    self.check_expr_depth(line, prefixes.len())?;
+                }
+                _ => break,
             }
-            TokenKind::SymOp(op) => {
-                let op = op.clone();
-                self.advance();
-                let arg = self.parse_space_term()?;
-                return Ok(SpaceExpr::Prefix {
-                    op,
-                    arg: Box::new(arg),
-                });
-            }
-            _ => {}
         }
+        let added_depth = prefixes.len();
+        self.expr_depth = self.expr_depth.saturating_add(added_depth);
+        let atom_res = self.parse_space_primary();
+        self.expr_depth = self.expr_depth.saturating_sub(added_depth);
+        let mut expr = atom_res?;
+        for op in prefixes.into_iter().rev() {
+            expr = SpaceExpr::Prefix {
+                op,
+                arg: Box::new(expr),
+            };
+        }
+        Ok(expr)
+    }
+
+    fn parse_space_primary(&mut self) -> LangResult<SpaceExpr> {
         let tok = self.advance();
         match tok.kind {
             TokenKind::LParen => {
@@ -1658,12 +1765,24 @@ impl Parser {
             return Ok(ProofReason::Conflict(eq, neq));
         }
         if self.consume_word("contradiction") {
+            let cline = self.line();
+            if self.subproof_depth >= MAX_SUBPROOF_DEPTH {
+                return Err(LangError::at(
+                    cline,
+                    format!(
+                        "Contradiction subproof nesting exceeds the safety limit of {MAX_SUBPROOF_DEPTH}."
+                    ),
+                ));
+            }
             self.skip_newlines();
             self.expect_word("assuming")?;
             let assumption_left = self.parse_space_expr(false)?;
             self.expect_token(TokenKind::Eq, "'=' in `assuming <left> = <right>`")?;
             let assumption_right = self.parse_space_expr(false)?;
-            let steps = self.parse_numbered_steps()?;
+            self.subproof_depth = self.subproof_depth.saturating_add(1);
+            let steps_res = self.parse_numbered_steps();
+            self.subproof_depth = self.subproof_depth.saturating_sub(1);
+            let steps = steps_res?;
             return Ok(ProofReason::Contradiction {
                 assumption_left,
                 assumption_right,

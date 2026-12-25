@@ -4,14 +4,14 @@ The Pythagoras Project builds mathematics on discrete, algebraic foundations—u
 
 Users intentionally specify what operations and laws are permitted (for example, when units can be dropped or when a distinction can be collapsed) to keep assumptions explicit and not discard relevant information.
 
-It does not fit into standard foundational frameworks. It is not Peano Arithmetic or Primitive Recursive Arithmetic (PRA): we reject unary successor games (`0, S(0), S(S(0))`), we do not treat measured quantities as bare dimensionless tallies, and we do not bake associativity or commutativity into the bottom of the universe. Instead, we put **general zero-law discrete algebra** at the floor and **demand explicit units (grains)** for every measured quantity.
+It is a non-standard framework that approaches mathematical foundations differently from Peano Arithmetic or Primitive Recursive Arithmetic (PRA): rather than building numbers from unary successor chains (`0, S(0), S(S(0))`) or treating measured quantities as bare dimensionless tallies, Pythagoras puts **general zero-law discrete algebra** at the floor and **demands explicit units (grains)** for every measured quantity.
 
 ---
 
 ## The Mathematical Scope of Grained Integers and Algebra
 
 - **Precision and exactness:** Every integer, directed difference, measurement, and ratio is kept exact to arbitrary size—zero rounding error, zero floating-point drift, and zero silent truncation.
-- **Integer-based geometry:** The traditional view is that geometry requires irrational numbers, continuous space, and trigonometry. Pythagoras shows otherwise: working directly with squared areas (quadrance, `px^2`) and area ratios (spread, `px^2/px^2`) solves triangles and discrete grids using only exact integers and ratios.
+- **Integer-based geometry:** The traditional view is that geometry requires irrational numbers, continuous space, and trigonometry. Pythagoras shows otherwise: working directly with squared distances (quadrance, `px^2`) and squared-distance ratios (spread, `px^2/px^2`) solves triangles and discrete grids using only exact integers and ratios (while signed differences keep orientation whenever direction matters).
 - **Precise meaning for `√2` and `i`:** One algebraic rule (`t^2 = k`) on exact pairs of integer ratios `a + b * t` gives both without infinite decimals or a continuum:
   - **`t^2 = 2`:** exact `√2` ([see spec](docs/SPEC.md#36-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext))
   - **`i^2 = -1`:** exact complex arithmetic ([see spec](docs/SPEC.md#36-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext))
@@ -53,19 +53,19 @@ Sitting directly above the algebraic floor is our **practical default space** fo
 ### 1. Grained Quantities
 Finite discrete quantity is fundamental, and every measured quantity carries an explicit indivisible unit, called a **grain** (`a`, `px`, `mm`, `tick`; pure repetition counts use the bare unit `1`). Convertible units within the same family resolve down to their finest shared base grain.
 
-**Absent vs. zero grains:** `1px` means *one pixel, with ticks not present at all* (`tick` is absent). `1px + 0tick` means *one pixel and zero ticks* (`tick` is present, with count zero). That is why `1px != 1px + 0tick`, why `0px` stays `0px`, and why subtracting `4tick - 4tick` gives `0tick` rather than erasing the `tick` unit.
+**Absent vs. zero grains:** `1px` means *one pixel, with ticks not present at all* (`tick` is absent). `1px + 0tick` means *one pixel and zero ticks* (`tick` is present, with count zero). That is why `1px != 1px + 0tick`, why `0px` stays `0px`, and why subtracting `4tick - 4tick` gives `+0tick` rather than erasing the `tick` unit.
 
 ### 2. Combination (`+`)
-Combination (`+`) is associative and commutative:
+Combination (`+`) on grained amounts and differences is associative and commutative:
 - **Same grain combines directly:** `3a + 4a = 7a`, `0px + 5px = 5px`.
 - **Different grains stay distinct:** `1a + 1b = 1a + 1b`, `0px + 5tick = 0px + 5tick`. They never silently collapse into `2` or drop a unit unless you declare an explicit conversion or combining rule.
 - **Why independent grains cannot collapse into one bare number:** No encoding into a single bare counter (whole, signed, or rational) can preserve both distinctness and ordinary addition across two independent grains ([see spec](docs/SPEC.md#33-amount-difference--direction)).
 
 ### 3. Difference (`-`)
 We use standard subtraction notation (`A - B`), defined strictly as **directed difference**: *"How far away is `A` from `B`, and in what direction?"*
-- *Example (one grain):* `5a - 4a = +1a` (up `1a`); `4a - 5a = -1a` (down `1a`); `4a - 4a = 0a` (same).
+- *Example (one grain):* `5a - 4a = +1a` (up `1a`); `4a - 5a = -1a` (down `1a`); `4a - 4a = +0a` (same).
 - *Example (different grains):* `1b - 1a = -1a + 1b` (a per-grain directed difference: down `1a`, up `1b`).
-- **Why this is cleaner than ordinary subtraction:** Standard arithmetic lumps **amounts** (`5px`), **differences** (`-1px`), and **direction** (`less / equal / greater`) into one muddled number type. Defining `-` as a **directed difference** keeps non-negative **amounts** cleanly separate from signed **differences**, and gives three-way **direction** (`down / same / up`) automatically in the same operation.
+- **Why this is cleaner than ordinary subtraction:** Standard arithmetic lumps **amounts** (`5px`), **differences** (`-1px`), and **direction** (`less / equal / greater`) into one muddled number type. Defining `-` as a **directed difference** keeps non-negative **amounts** cleanly separate from signed **differences** (which always display a leading `+` or `-` sign, even at zero), and gives three-way **direction** (`down / same / up`) automatically in the same operation.
 
 ### 4. Multiplication (`*`), Exact Measurement, Ratios & Bounded Repetition
 Each core arithmetic operation is an exact, finite algorithm:
