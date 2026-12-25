@@ -72,13 +72,13 @@ pub enum Value {
 impl Value {
     fn kind_name(&self) -> &'static str {
         match self {
-            Self::Amount(_) => "amount",
-            Self::Difference(_) => "difference",
-            Self::Direction(_) => "direction",
-            Self::Measurement(_) => "measurement",
-            Self::Ratio(_) => "ratio",
-            Self::Extension(_) => "extension",
-            Self::List(_) => "list",
+            Self::Amount(_) => "Amount",
+            Self::Difference(_) => "Difference",
+            Self::Direction(_) => "Direction",
+            Self::Measurement(_) => "Measurement",
+            Self::Ratio(_) => "Ratio",
+            Self::Extension(_) => "Extension",
+            Self::List(_) => "List",
         }
     }
 }
@@ -1156,9 +1156,7 @@ impl Env {
                     format!("= {val}")
                 };
                 if let Value::Difference(d) = &val {
-                    if let Some(dir) = d.direction() {
-                        note.push_str(&format!(" (direction: {dir})"));
-                    }
+                    append_difference_note(&mut note, d);
                 }
                 Ok((val, StmtNote::Inline(note)))
             }
@@ -1180,9 +1178,7 @@ impl Env {
                 let val = self.eval_arith(expr)?;
                 let mut note = format!("= {val}");
                 if let Value::Difference(d) = &val {
-                    if let Some(dir) = d.direction() {
-                        note.push_str(&format!(" (direction: {dir})"));
-                    }
+                    append_difference_note(&mut note, d);
                 }
                 Ok((val, StmtNote::Inline(note)))
             }
@@ -2176,27 +2172,8 @@ fn apply_add(line: usize, left: Value, right: Value) -> LangResult<Value> {
             }
             make_list(line, out)
         }
-        (Value::Difference(d), Value::Amount(a)) => {
-            let a_hint = fmt_amount_as_diff_hint(&a);
-            let a_target = fmt_amount_target_hint(&a);
-            let d_hint = fmt_diff_expr_hint(&d);
-            Err(LangError::at(
-                line,
-                format!(
-                    "Cannot mix signed difference ({d}) with non-negative amount ({a}): subtraction (-) and unary +/- produce signed differences, which stay separate from non-negative amounts. Use `apply {d_hint} to {a_target}` to shift the amount, or `{d_hint} + {a_hint}` to combine as differences."
-                ),
-            ))
-        }
-        (Value::Amount(a), Value::Difference(d)) => {
-            let a_hint = fmt_amount_as_diff_hint(&a);
-            let a_target = fmt_amount_target_hint(&a);
-            let d_hint = fmt_diff_expr_hint(&d);
-            Err(LangError::at(
-                line,
-                format!(
-                    "Cannot mix non-negative amount ({a}) with signed difference ({d}): subtraction (-) and unary +/- produce signed differences, which stay separate from non-negative amounts. Use `apply {d_hint} to {a_target}` to shift the amount, or `{a_hint} + {d_hint}` to combine as differences."
-                ),
-            ))
+        (Value::Difference(d), Value::Amount(a)) | (Value::Amount(a), Value::Difference(d)) => {
+            Ok(Value::Difference(d.add(&Difference::from(a))))
         }
         (a, b) => Err(LangError::at(line, format!("Cannot add ({a}) and ({b})."))),
     }
@@ -2252,24 +2229,10 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
             make_list(line, out)
         }
         (Value::Difference(d), Value::Amount(a)) => {
-            let a_hint = fmt_amount_as_diff_hint(&a);
-            let d_hint = fmt_diff_expr_hint(&d);
-            Err(LangError::at(
-                line,
-                format!(
-                    "Cannot subtract non-negative amount ({a}) from signed difference ({d}): subtraction (-) and unary +/- produce signed differences, which stay separate from non-negative amounts. Convert the amount with unary '+' first: `{d_hint} - {a_hint}`."
-                ),
-            ))
+            Ok(Value::Difference(d.sub(&Difference::from(a))))
         }
         (Value::Amount(a), Value::Difference(d)) => {
-            let a_hint = fmt_amount_as_diff_hint(&a);
-            let d_hint = fmt_diff_expr_hint(&d);
-            Err(LangError::at(
-                line,
-                format!(
-                    "Cannot subtract signed difference ({d}) from non-negative amount ({a}): subtraction (-) and unary +/- produce signed differences, which stay separate from non-negative amounts. Convert the amount with unary '+' first: `{a_hint} - {d_hint}`."
-                ),
-            ))
+            Ok(Value::Difference(Difference::from(a).sub(&d)))
         }
         (a, b) => Err(LangError::at(
             line,
@@ -2278,11 +2241,10 @@ fn apply_sub(line: usize, left: Value, right: Value) -> LangResult<Value> {
     }
 }
 
-fn fmt_amount_target_hint(a: &Amount) -> String {
-    if a.terms().len() <= 1 {
-        format!("{a}")
-    } else {
-        format!("({a})")
+fn append_difference_note(note: &mut String, d: &Difference) {
+    match d.direction() {
+        Some(dir) => note.push_str(&format!(" (Difference, direction: {dir})")),
+        None => note.push_str(" (Difference)"),
     }
 }
 
@@ -2294,26 +2256,6 @@ fn fmt_amount_as_diff_hint(a: &Amount) -> String {
     }
 }
 
-fn fmt_diff_expr_hint(d: &Difference) -> String {
-    if d.terms().len() <= 1 {
-        return format!("{d}");
-    }
-    let parts: Vec<String> = d
-        .terms()
-        .iter()
-        .map(|(unit, count)| {
-            let sign = if count.is_negative() { "-" } else { "+" };
-            let mag = count.magnitude();
-            if unit.is_bare() {
-                format!("{sign}{mag}")
-            } else {
-                format!("{sign}{mag}{unit}")
-            }
-        })
-        .collect();
-    format!("({})", parts.join(" + "))
-}
-
 fn apply_mul(line: usize, left: Value, right: Value) -> LangResult<Value> {
     match (left, right) {
         (Value::Amount(a), Value::Amount(b)) => Ok(Value::Amount(
@@ -2322,29 +2264,12 @@ fn apply_mul(line: usize, left: Value, right: Value) -> LangResult<Value> {
         (Value::Difference(d1), Value::Difference(d2)) => Ok(Value::Difference(
             d1.pair(&d2).map_err(|e| LangError::at(line, e.message))?,
         )),
-        (Value::Amount(a), Value::Difference(d)) => {
-            if let Some(c) = as_bare_count(&a) {
-                Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
-            } else {
-                Err(LangError::at(
-                    line,
-                    format!(
-                        "Cannot multiply non-negative amount ({a}) by signed difference ({d}); write `(+{a}) * ({d})` for a signed difference."
-                    ),
-                ))
-            }
-        }
-        (Value::Difference(d), Value::Amount(a)) => {
-            if let Some(c) = as_bare_count(&a) {
-                Ok(Value::Difference(d.scale(&SignedCount::from_count(c))))
-            } else {
-                Err(LangError::at(
-                    line,
-                    format!(
-                        "Cannot multiply signed difference ({d}) by non-negative amount ({a}); write `({d}) * (+{a})` for a signed difference."
-                    ),
-                ))
-            }
+        (Value::Amount(a), Value::Difference(d)) | (Value::Difference(d), Value::Amount(a)) => {
+            Ok(Value::Difference(
+                Difference::from(a)
+                    .pair(&d)
+                    .map_err(|e| LangError::at(line, e.message))?,
+            ))
         }
         (Value::Ratio(a), Value::Ratio(b)) => Ok(Value::Ratio(
             a.mul(&b).map_err(|e| LangError::at(line, e.message))?,
@@ -2654,14 +2579,15 @@ fn compare_values(line: usize, left: &Value, right: &Value) -> LangResult<Orderi
                 ),
             )),
         },
-        (Value::Amount(a), Value::Difference(d)) | (Value::Difference(d), Value::Amount(a)) => Err(
-            LangError::at(
+        (Value::Amount(a), Value::Difference(d)) | (Value::Difference(d), Value::Amount(a)) => {
+            let a_hint = fmt_amount_as_diff_hint(a);
+            Err(LangError::at(
                 line,
                 format!(
-                    "Cannot order non-negative amount ({a}) against signed difference ({d}); write `(+{a})` for signed comparison."
+                    "Cannot order non-negative Amount ({a}) against signed Difference ({d}); write `{a_hint}` for signed comparison."
                 ),
-            ),
-        ),
+            ))
+        }
         (a, b) => Err(LangError::at(
             line,
             format!("Cannot order ({a}) and ({b})."),

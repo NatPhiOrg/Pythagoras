@@ -101,7 +101,7 @@ Layer 1 (`pythagoras-arith`) implements the standalone exact discrete arithmetic
     - **Single-unit multiplicative cancellation:** With unrestricted unit exponents, a nonzero quantity `C` cancels out of multiplication (`A * C == B * C => A == B`) if and only if `C` has just one recorded unit. In code, unit exponents are checked 32-bit integers: a single-unit `C` still always cancels, and a few huge-exponent multi-unit multipliers can also cancel simply because any conflicting input would overflow the exponent limit.
   - **Value projection & Layer 0 `"Grained Arithmetic"`:** Dropping zero-valued grains recovers ordinary whole-number / signed polynomial arithmetic (`0 + A = A` and unrestricted `A + C = B + C => A = B`). The built-in Layer 0 `"Grained Arithmetic"` space models this single-domain / value equality, while Layer 1's stored multi-domain quantities keep every recorded zero intact.
   - `direction()` returns `Some(Same)` when every present grain is zero, `Some(Up)` when every non-zero grain moved upward (`+2a + 3b`), `Some(Down)` when every non-zero grain moved downward (`-2a - 3b`), and `None` when grains moved in opposing directions (`+2a - 3b`); per-grain directions are available via `direction_of`.
-  - `Amount::apply(diff)` applies a `Difference` to an `Amount`, preserving units and succeeding when every grain stays non-negative and failing cleanly otherwise.
+  - `Amount::apply(diff)` applies a `Difference` to an `Amount`, preserving units and succeeding when every grain stays non-negative and failing cleanly otherwise. Every `Amount` embeds cleanly into `Difference` (`5px → +5px`, `0px + 0tick → +0px + 0tick`) preserving every recorded grain and zero, while converting a `Difference` back into an `Amount` is never automatic—use `apply <diff> to <amount>` to shift an `Amount` with non-negative checking.
 
 ### 3.4 Exact Measurement, Unreduced Ratios & Bounded Repetition
 - **`measure(total, step)`** performs exact Euclidean division on any single-grain `Amount` or `Difference` by a positive single-grain `step` of the same unit, returning `Measurement { steps, step_unit, remainder }` such that:
@@ -221,7 +221,7 @@ Every arithmetic expression in `.ptg` evaluates to one of seven distinct runtime
 | Kind | Examples (Printed Form) | Notes |
 |---|---|---|
 | `Amount` | `0`, `0px`, `7a`, `1a + 1b`, `0px + 0tick` | Non-negative multi-grain quantity; every zero keeps its grain. |
-| `Difference` | `+0`, `+0px`, `+1a`, `-1a`, `+0px + 2tick`, `-1a + 1b` | Signed directed change; kept strictly separate from `Amount` and always displays a leading `+` or `-` sign so it never looks identical to an `Amount`. |
+| `Difference` | `+0`, `+0px`, `+1a`, `-1a`, `+0px + 2tick`, `-1a + 1b` | Signed directed change; always displays a leading `+` or `-` sign (and is tagged `(Difference, ...)` in interactive/expanded notes) so it never looks identical to an `Amount`. |
 | `Direction` | `down`, `same`, `up`, `incomparable` | Three-way outcome from `direction <expr>`. |
 | `Measurement` | `4 step(s) of (10mm) with (7mm) leftover` | Euclidean division result (`steps of` → `Difference`; `remainder of` → `Amount`). |
 | `Ratio` | `20/40`, `8/1`, `47px/10tick`, `42/3y`, `1/3 + 2/4`, `33x + 14y + 33/4q` | Unreduced multi-term sum over `(bottom_unit, top_unit, denominator)` records; neither units nor denominators scale or cancel silently. |
@@ -232,7 +232,12 @@ Every arithmetic expression in `.ptg` evaluates to one of seven distinct runtime
 - `==` and `!=` require **matching value kinds** on both sides (comparing an `Extension` with a bare `Amount` or `Difference`, or a `Ratio` with an `Amount`, is an explicit error rather than silently returning `false`/`true`). For lists of equal length, element kind compatibility is checked across every position without short-circuiting past a kind mismatch.
 - `<`, `<=`, `>`, `>=` require matching kinds (`Amount` vs. `Amount`, `Difference` vs. `Difference`, or `Ratio` vs. `Ratio` with matching units). For `Amount` and `Difference`, both sides must share the exact same recorded grain domain (so `0px < 1tick`, `0px < 0tick`, and `1px < 2px + 1tick` all fail cleanly, while `1px + 0tick < 2px + 1tick` succeeds).
 - `same_proportion(a, b)` requires two `Ratio`s with matching units and works in both `check` and `if`.
-- `Amount` and `Difference` never mix silently in `+`, `-`, or `*`, except scaling a `Difference` by a bare non-negative `Amount` (`3 * (-4px) = -12px`). To combine a signed change with an amount, use `apply <diff> to <amount>` or unary `+` (`(+4px) + (-1px)`).
+- **Exact widening in arithmetic (`+`, `-`, `*`):** Whenever an operation embeds a value without losing recorded grains, counts, or zeros, arithmetic widens cleanly:
+  - `Amount + Amount` and `Amount * Amount` stay `Amount`.
+  - Mixing `Amount` with `Difference` in `+`, `-`, or `*` widens to `Difference` (`5px → +5px`, `0px + 0tick → +0px + 0tick`), so `100 - 30 - 20` (`+50`), `(x - h) * (x + h)`, and `(-3) * 4px` (`-12px`) work directly.
+  - Mixing `Amount` or `Difference` with `Ratio` keeps untouched plain quantities distinct inside `Ratio` (`11 + 1/5`, `33x + 14y + 33/4q`).
+  - Entering a declared `AlgebraicExt` (`i^2 = -1`, `h^2 = 3/4`) is an explicit dimensionless rational projection (canonicalizing components inside that declared algebra).
+- **Explicit boundaries (never widened automatically):** Shifting an `Amount` back into a non-negative `Amount` requires `apply <diff> to <amount>` (enforcing `>= 0` on every grain); `repeat`, list indexing, `measure` step, and `cancel` strictly require non-negative `Amount`s; and `==`, `!=`, `<`, `<=`, `>`, `>=` strictly require matching kinds (`+4px == 4px` and `+4px < 5px` are explicit errors).
 
 ### 5.2 Arithmetic Operator Precedence & AST Preservation
 From lowest to highest precedence in `.ptg` arithmetic expressions:

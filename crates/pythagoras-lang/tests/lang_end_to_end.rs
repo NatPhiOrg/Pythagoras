@@ -206,7 +206,7 @@ fn grains_block_catches_zero_typos_and_general_for_proofs_work() {
     let arith_src = fs::read_to_string(examples_dir.join("grained_arithmetic.ptg")).unwrap();
     let arith_expanded = expand_source(&arith_src).unwrap();
     assert!(arith_expanded.contains("# = 7a"));
-    assert!(arith_expanded.contains("# = -1a (direction: down)"));
+    assert!(arith_expanded.contains("# = -1a (Difference, direction: down)"));
     assert!(arith_expanded.contains("# = 10000px + 5000px = 15000px"));
     assert!(arith_expanded.contains("# = 1/2 (dropped factor: 20)"));
     assert!(arith_expanded.contains("#   step 5: 50000px"));
@@ -287,12 +287,43 @@ fn audit_fixes_cover_precedence_prefix_ops_step_numbers_and_human_errors() {
     let signed_report = run_source(signed_ok).unwrap();
     assert_eq!(signed_report.checks_passed, 6);
 
-    let mix_err = run_source("let bad = -3a + 4a\n").unwrap_err();
-    assert!(mix_err.to_string().contains("apply -3a to 4a"));
-    assert!(mix_err.to_string().contains("-3a + +4a"));
+    // Exact Amount -> Difference widening in +, -, and * (preserving all grains and recorded zeros),
+    // while keeping comparisons, apply, and non-negative-only operations strictly checked.
+    let widened_ok = r#"
+        check -3a + 4a == +1a
+        check (-3) * 4px == -12px
+        check (3px - 1px) * 2px == 3px * 2px - 1px * 2px
+        check 100 - 30 - 20 == 100 - (30 + 20)
+        check 100 + 50 - 30 + 20 == +140
+        check +131385 - 13113 + -13513 == +104759
+        check (3a + 233e + 22) - (4t - 4e) == +22 + 3a + 237e - 4t
+        check -4e + 4t == 4t - 4e
+        check 5px + (-5px) + 0tick == +0px + 0tick
+        check (0px + 3) * (-4tick) == +0px·tick - 12tick
+        check sum of [5px, -1px, 3px] == +7px
+        let x = 5px
+        let h = 2px
+        check (x - h) * (x + h) == x * x - h * h
+        check repeat 3 times from 2px with v -> v - 1px == -1px
+    "#;
+    assert_eq!(run_source(widened_ok).unwrap().checks_passed, 13);
 
-    let neg_scale_err = run_source("let bad = (-3) * 4px\n").unwrap_err();
-    assert!(neg_scale_err.to_string().contains("(+4px)"));
+    // Strict boundaries remain intact: comparisons, apply target, repeat count, indexing, measure, cancel.
+    assert!(run_source("check +4px == 4px\n")
+        .unwrap_err()
+        .to_string()
+        .contains("Cannot compare Difference (+4px) with Amount (4px)"));
+    let ord_err = run_source("check 1px + 2tick < +3px + +4tick\n")
+        .unwrap_err()
+        .to_string();
+    assert!(ord_err.contains("non-negative Amount (1px + 2tick) against signed Difference"));
+    assert!(ord_err.contains("+(1px + 2tick)"));
+    assert!(run_source("show apply (-6px) to 5px\n").is_err());
+    assert!(run_source("show apply (-3px) to (5px + -1px)\n").is_err());
+    assert!(run_source("show repeat (+2) times from 5px with x -> x - 1px\n").is_err());
+    assert!(run_source("show [1, 2][+1]\n").is_err());
+    assert!(run_source("show measure 7mm by +2mm\n").is_err());
+    assert!(run_source("show cancel +2 in (2/4)\n").is_err());
 
     // Late `grains` block after arithmetic is rejected cleanly.
     let late_grains = r#"
@@ -407,7 +438,11 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
     );
     assert_eq!(
         session.eval_input("f(5) - f(4)").unwrap(),
-        vec!["= +9 (direction: up)"]
+        vec!["= +9 (Difference, direction: up)"]
+    );
+    assert_eq!(
+        session.eval_input("4t - 4e").unwrap(),
+        vec!["= -4e + 4t (Difference)"]
     );
     // Redefining in REPL works seamlessly.
     assert_eq!(
@@ -448,17 +483,17 @@ fn layer_2b_examples_functions_extensions_lists_and_repl_session_work() {
     let kind_err = run_source("check simplify (6 / 3) == 2\n").unwrap_err();
     assert!(kind_err
         .to_string()
-        .contains("Cannot compare ratio (2/1) with amount (2)"));
+        .contains("Cannot compare Ratio (2/1) with Amount (2)"));
     let ext_neq_err = run_source("define i as i^2 = -1\ncheck i * i != -1\n").unwrap_err();
     assert!(ext_neq_err
         .to_string()
-        .contains("Cannot compare extension (-1 + 0*i) with difference (-1)"));
+        .contains("Cannot compare Extension (-1 + 0*i) with Difference (-1)"));
     let guard_err =
         run_source("define i as i^2 = -1\nlet z = i * i + 1\nshow if z != 0 then 1 / z else 42\n")
             .unwrap_err();
     assert!(guard_err
         .to_string()
-        .contains("Cannot compare extension (0 + 0*i) with amount (0)"));
+        .contains("Cannot compare Extension (0 + 0*i) with Amount (0)"));
 
     // same_proportion works inside `if` as well as `check`.
     let prop_if =
@@ -976,7 +1011,7 @@ fn review_iv_limits_formatting_contradictions_and_hygiene_regressions() {
     assert!(
         list_kind_err
             .to_string()
-            .contains("Cannot compare amount (1) with difference (+1)"),
+            .contains("Cannot compare Amount (1) with Difference (+1)"),
         "Unexpected error: {list_kind_err}"
     );
 
@@ -1779,28 +1814,14 @@ fn multi_term_ratios_support_rational_polynomials_and_keep_units_distinct() {
         run_source("check (1/2) * 1px + (2/3) * 1tick < (1/4) * 1px + (3/4) * 1tick\n").is_err()
     );
 
-    // Amount / Difference mix error hints explain `-` / unary `+/-` and emit valid,
-    // runnable `.ptg` syntax without redundant parentheses.
-    let mix_err = run_source("show (3a + 233e + 22) - ((+4t) - (+4e))\n")
-        .unwrap_err()
-        .to_string();
-    assert!(mix_err.contains("subtraction (-) and unary +/- produce signed differences"));
-    let suggested = mix_err.split('`').nth(1).unwrap();
-    assert_eq!(suggested, "+(22 + 3a + 233e) - (-4e + +4t)");
+    // Exact Amount -> Difference widening lets displayed Differences round-trip as valid input.
+    let rt_diff = run_source("show (3a + 233e + 22) - ((+4t) - (+4e))\n").unwrap();
+    assert_eq!(rt_diff.outputs, vec!["+22 + 3a + 237e - 4t"]);
     assert_eq!(
-        run_source(&format!("show {suggested}\n")).unwrap().outputs,
-        vec!["+22 + 3a + 237e - 4t"]
-    );
-    let add_mix_err = run_source("show 5px + -1px\n").unwrap_err().to_string();
-    let add_apply = add_mix_err.split('`').nth(1).unwrap();
-    let add_diff = add_mix_err.split('`').nth(3).unwrap();
-    assert_eq!(add_apply, "apply -1px to 5px");
-    assert_eq!(add_diff, "+5px + -1px");
-    assert_eq!(
-        run_source(&format!("show {add_apply}\nshow {add_diff}\n"))
+        run_source(&format!("show {}\n", rt_diff.outputs[0]))
             .unwrap()
             .outputs,
-        vec!["4px", "+4px"]
+        vec!["+22 + 3a + 237e - 4t"]
     );
 
     // Expand + compact round-trip cleanly (including `combine` annotations).
