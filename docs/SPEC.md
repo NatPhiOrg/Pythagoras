@@ -9,7 +9,7 @@ This specification defines the exact, implementation-independent rules of **The 
 
 ## 1. Design Principles
 
-1. **Integers, ratios of integers, and exact algebra.** Every calculation is built strictly from exact whole numbers, exact ratios of integers, explicit units, and finite algebraic rules. No floating-point numbers (like `f32` or `f64`) or decimal approximations exist anywhere in the language, verifier, or compute engine.
+1. **Integers, ratios of integers, and exact algebra.** Every calculation is built strictly from exact integers, ratios of integers, explicit units, and finite algebraic rules. No floating-point numbers (like `f32` or `f64`) or decimal approximations exist anywhere in the language, verifier, or compute engine.
 2. **Explicit mathematical setting, zero hidden algebraic laws.** Pythagoras operates inside a clearly declared setting of stable, immutable values and a simple logic with zero assumed algebraic laws. At Layer 0, neither associativity, commutativity, identity elements, nor cancellation is assumed—every algebraic law must be explicitly declared inside a `Space`.
 3. **Preserve distinctions—never silently collapse them.** Every measured quantity keeps its grain (even at zero), and every ratio keeps both its numeric denominator and its units until you explicitly choose to cancel or simplify them.
 4. **Human-friendly expressions.** Every keyword, proof step, display form, and error message uses plain English rather than academic terms or compiler abbreviations.
@@ -76,12 +76,12 @@ When a proof passes verification, the checker returns a sealed **`VerifiedProof`
 
 ## 3. Layer 1: Grained Arithmetic (`pythagoras-arith`)
 
-Layer 1 (`pythagoras-arith`) implements the standalone exact discrete arithmetic engine—width-free whole numbers, recorded-domain grained quantities, exact measurement, unreduced ratios, and paired-number extensions—with zero dependency on `pythagoras-core`. In `.ptg`, Layer 2 (`pythagoras-lang`) pairs this engine with the Layer 0 proof checker and provides the built-in `"Grained Arithmetic"` symbolic space.
+Layer 1 (`pythagoras-arith`) implements the standalone exact discrete arithmetic engine—width-free integers, recorded-domain grained quantities, exact measurement, unreduced ratios, and paired-number extensions—with zero dependency on `pythagoras-core`. In `.ptg`, Layer 2 (`pythagoras-lang`) pairs this engine with the Layer 0 proof checker and provides the built-in `"Grained Arithmetic"` symbolic space.
 
-### 3.1 Width-Free Whole Numbers (`Count` & `SignedCount`)
+### 3.1 Width-Free Integers (`Count` & `SignedCount`)
 - **`Count`** represents any finite non-negative whole number (`0, 1, 2, ...`) with no fixed hardware bit-width ceiling.
-- **`SignedCount`** represents any finite signed whole number (`..., -2, -1, 0, 1, 2, ...`) with canonical zero (no `-0`).
-- Every operation (`+`, directed `-`, `×`, binary long division `div_rem`, Euclidean division `div_rem_euclid`, and Euclid's `gcd`) uses finite whole-number arithmetic and displays in base-10 whole numbers—never decimal fractions.
+- **`SignedCount`** represents any finite signed integer (`..., -2, -1, 0, 1, 2, ...`) with canonical zero (no `-0`).
+- Every operation (`+`, directed `-`, `×`, binary long division `div_rem`, Euclidean division `div_rem_euclid`, and Euclid's `gcd`) uses finite integer arithmetic and displays in base-10 integers—never decimal fractions.
 
 ### 3.2 Grains, Units & Base-Unit Resolution
 - A **`Unit`** pairs base grain names with positive whole-number exponents (`px`, `px^2`, `px·tick`, or the bare dimensionless unit `1`).

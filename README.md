@@ -1,8 +1,8 @@
 # The Pythagoras Project
 
-The Pythagoras Project builds mathematics on discrete, algebraic foundations—using only exact whole numbers, exact ratios of integers, explicit units, and finite algebra, with no continuum, no infinite decimals, and no floating-point approximations.
+The Pythagoras Project builds mathematics on discrete, algebraic foundations—using only exact integers, ratios of integers, explicit units, and finite algebra, with no continuum, no infinite decimals, and no floating-point approximations.
 
-Information is carefully tracked to preserve distinctions and keep assumptions explicit—users intentionally specify what operations and laws are permitted (for example, when units can be dropped or when a distinction can be collapsed).
+Users intentionally specify what operations and laws are permitted (for example, when units can be dropped or when a distinction can be collapsed) to keep assumptions explicit and not discard relevant information.
 
 It does not fit into standard foundational frameworks. It is not Peano Arithmetic or Primitive Recursive Arithmetic (PRA): we reject unary successor games (`0, S(0), S(S(0))`), we do not treat measured quantities as bare dimensionless tallies, and we do not bake associativity or commutativity into the bottom of the universe. Instead, we put **general zero-law discrete algebra** at the floor and **demand explicit units (grains)** for every measured quantity.
 
@@ -10,7 +10,7 @@ It does not fit into standard foundational frameworks. It is not Peano Arithmeti
 
 ## The Mathematical Scope of Grained Integers and Algebra
 
-- **Precision and exactness:** Every whole number, directed difference, measurement, and ratio is kept exact to arbitrary size—zero rounding error, zero floating-point drift, and zero silent truncation.
+- **Precision and exactness:** Every integer, directed difference, measurement, and ratio is kept exact to arbitrary size—zero rounding error, zero floating-point drift, and zero silent truncation.
 - **Integer-based geometry:** The traditional view is that geometry requires irrational numbers, continuous space, and trigonometry. Pythagoras shows otherwise: working directly with squared areas (quadrance, `px^2`) and area ratios (spread, `px^2/px^2`) solves triangles and discrete grids using only exact integers and ratios.
 - **Precise meaning for `√2` and `i`:** One algebraic rule (`t^2 = k`) on exact pairs of integer ratios `a + b * t` gives both without infinite decimals or a continuum:
   - **`t^2 = 2`:** exact `√2` ([see spec](docs/SPEC.md#36-exact-paired-number-systems-for-2-i-and-algebraic-calculus-algebraicext))
