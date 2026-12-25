@@ -1082,6 +1082,106 @@ fn word_prefix_renders_unambiguously_and_independent_subproof_conflicts_are_flag
 }
 
 #[test]
+fn external_premises_are_type_checked_tracked_and_isolated_from_assumptions() {
+    let mut s = Space::new("ArithmeticLike");
+    s.add_kind("Amount").unwrap();
+    s.add_kind("Other").unwrap();
+    s.add_symbol("1cm", "Amount").unwrap();
+    s.add_symbol("7mm", "Amount").unwrap();
+    s.add_symbol("3mm", "Amount").unwrap();
+    s.add_symbol("6mm", "Amount").unwrap();
+    s.add_symbol("x", "Amount").unwrap();
+    s.add_symbol("other", "Other").unwrap();
+    s.add_op(
+        "+",
+        vec!["Amount".into(), "Amount".into()],
+        "Amount",
+        Notation::Infix,
+    )
+    .unwrap();
+    s.add_rule(
+        "given",
+        BTreeMap::new(),
+        Expression::binary("+", Expression::symbol("x"), Expression::symbol("3mm")),
+        Expression::symbol("1cm"),
+    )
+    .unwrap();
+
+    // 1. Valid external premise inside ProveDistinct has uses_assumption = false,
+    //    so conflicting against an assumption-derived equality discharges cleanly with no warning.
+    let mut script = ProofScript::new("Refute x = 6mm");
+    script.push(Step::ProveDistinct {
+        left: Expression::symbol("x"),
+        right: Expression::symbol("6mm"),
+        steps: vec![
+            Step::by_rule("given", BTreeMap::new()),
+            Step::Same(Expression::symbol("3mm")),
+            Step::Replace {
+                op: "+".into(),
+                steps: vec![0, 2],
+            },
+            Step::Flip(3),
+            Step::Chain(4, 1),
+            Step::External {
+                id: 1,
+                claim: Claim::distinct(
+                    Expression::binary("+", Expression::symbol("6mm"), Expression::symbol("3mm")),
+                    Expression::symbol("1cm"),
+                ),
+                label: "by arithmetic (GRA)".into(),
+            },
+            Step::Contradiction {
+                equal_step: 5,
+                distinct_step: 6,
+            },
+        ],
+    });
+    let verified = verify_proof(&s, &script).unwrap();
+    assert!(!verified.has_contradiction());
+    assert_eq!(verified.external_premises().len(), 1);
+    assert_eq!(verified.external_premises()[0].0, 1);
+
+    // 2. Duplicate external premise IDs are rejected.
+    let mut dup = ProofScript::new("Duplicate ID");
+    dup.push(Step::External {
+        id: 7,
+        claim: Claim::equal(Expression::symbol("1cm"), Expression::symbol("1cm")),
+        label: "by arithmetic".into(),
+    });
+    dup.push(Step::External {
+        id: 7,
+        claim: Claim::equal(Expression::symbol("3mm"), Expression::symbol("3mm")),
+        label: "by arithmetic".into(),
+    });
+    assert!(verify_proof(&s, &dup)
+        .unwrap_err()
+        .to_string()
+        .contains("used more than once"));
+
+    // 3. Free proof variables inside Step::External are rejected (must be ground).
+    let mut free_var = ProofScript::new("Free var");
+    free_var.add_var("A", "Amount").unwrap();
+    free_var.push(Step::External {
+        id: 1,
+        claim: Claim::equal(Expression::var("A"), Expression::var("A")),
+        label: "by arithmetic".into(),
+    });
+    assert!(verify_proof(&s, &free_var).is_err());
+
+    // 4. Kind mismatch inside Step::External is rejected.
+    let mut bad_kind = ProofScript::new("Bad kind");
+    bad_kind.push(Step::External {
+        id: 1,
+        claim: Claim::equal(Expression::symbol("1cm"), Expression::symbol("other")),
+        label: "by arithmetic".into(),
+    });
+    assert!(verify_proof(&s, &bad_kind)
+        .unwrap_err()
+        .to_string()
+        .contains("different kinds"));
+}
+
+#[test]
 fn core_source_contains_zero_float_types() {
     let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in std::fs::read_dir(&src_dir).unwrap() {

@@ -20,8 +20,12 @@ use crate::ast::{
     format_unit_factors, ArithExpr, CondExpr, GrainDecl, NumberedStep, Program, ProofClaim,
     ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceExpr, SpaceItem, StepRef, Stmt,
 };
-use crate::builtin_spaces::grained_arithmetic_space;
+use crate::builtin_spaces::{
+    grained_arithmetic_space, is_reserved_builtin_space_name, recorded_zero_arithmetic_space,
+    resolve_builtin_space_alias,
+};
 use crate::error::{LangError, LangResult};
+use crate::lexer::{lex, TokenKind};
 use crate::parser::{parse, parse_repl_input, ReplInput};
 
 /// Maximum loop count allowed in a `.ptg` `repeat` expression so accidental giant
@@ -100,12 +104,84 @@ impl fmt::Display for Value {
     }
 }
 
+/// Arithmetic equality mode for spaces bridged to Layer 1 (`pythagoras-arith`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArithMode {
+    /// `"Grained Arithmetic"` (`"GRA"`): value equality (ignoring recorded zero-valued grains).
+    Grained,
+    /// `"Recorded Zero Arithmetic"` (`"RZA"`): recorded-zero equality (preserving every recorded zero grain).
+    RecordedZero,
+}
+
+impl ArithMode {
+    /// Short plain-English label for this arithmetic mode (`"GRA"` or `"RZA"`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grained => "GRA",
+            Self::RecordedZero => "RZA",
+        }
+    }
+}
+
+/// One sealed Layer 1 calculation witness attached to a [`CheckedProof`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArithmeticWitness {
+    id: usize,
+    mode: ArithMode,
+    left_value: Amount,
+    right_value: Amount,
+}
+
+impl ArithmeticWitness {
+    /// Unique proof-local external premise ID matching [`pythagoras_core::VerifiedStep::external_premise_id`].
+    pub fn id(&self) -> usize {
+        self.id
+    }
+
+    /// Arithmetic mode (`GRA` or `RZA`) under which this witness was checked.
+    pub fn mode(&self) -> ArithMode {
+        self.mode
+    }
+
+    /// Exact Layer 1 evaluated left-hand side (with full recorded domain).
+    pub fn left_value(&self) -> &Amount {
+        &self.left_value
+    }
+
+    /// Exact Layer 1 evaluated right-hand side (with full recorded domain).
+    pub fn right_value(&self) -> &Amount {
+        &self.right_value
+    }
+
+    /// Plain-English summary of this calculation for `ptg expand` comments and diagnostics.
+    pub fn summary(&self) -> String {
+        let mode = self.mode.label();
+        if self.left_value == self.right_value {
+            format!("both = {} ({mode})", self.left_value)
+        } else if self.left_value.same_value(&self.right_value) {
+            match self.mode {
+                ArithMode::Grained => format!(
+                    "same value: {} and {} ({mode})",
+                    self.left_value, self.right_value
+                ),
+                ArithMode::RecordedZero => format!(
+                    "different recorded zeros: {} vs {} ({mode})",
+                    self.left_value, self.right_value
+                ),
+            }
+        } else {
+            format!("{} != {} ({mode})", self.left_value, self.right_value)
+        }
+    }
+}
+
 /// One verified Layer 0 proof paired with the exact 1-based step number(s)
-/// cited in the `.ptg` `Conclusion:` clause.
+/// cited in the `.ptg` `Conclusion:` clause and any sealed Layer 1 arithmetic witnesses.
 #[derive(Debug, Clone)]
 pub struct CheckedProof {
     proof: VerifiedProof,
     cited_steps: Vec<usize>,
+    arithmetic_witnesses: Vec<ArithmeticWitness>,
 }
 
 impl CheckedProof {
@@ -125,6 +201,16 @@ impl CheckedProof {
             .iter()
             .filter_map(|&n| self.proof.fact(n))
             .collect()
+    }
+
+    /// Returns all sealed Layer 1 arithmetic witnesses used in this proof.
+    pub fn arithmetic_witnesses(&self) -> &[ArithmeticWitness] {
+        &self.arithmetic_witnesses
+    }
+
+    /// Look up one sealed Layer 1 arithmetic witness by its external premise ID.
+    pub fn arithmetic_witness(&self, id: usize) -> Option<&ArithmeticWitness> {
+        self.arithmetic_witnesses.iter().find(|w| w.id == id)
     }
 
     /// Returns `true` if this proof contains any top-level or assumption-independent contradiction.
@@ -294,6 +380,7 @@ struct Env {
     call_stack: Vec<String>,
     eval_steps: usize,
     spaces: BTreeMap<String, Space>,
+    space_modes: BTreeMap<String, Option<ArithMode>>,
     outputs: Vec<String>,
     proofs: Vec<CheckedProof>,
     checks_passed: usize,
@@ -302,9 +389,20 @@ struct Env {
 impl Env {
     fn new(interactive: bool, collect_notes: bool) -> LangResult<Self> {
         let mut spaces = BTreeMap::new();
+        let mut space_modes = BTreeMap::new();
         let default_arith = grained_arithmetic_space()
             .map_err(|e| LangError::new(format!("Failed to load built-in space: {e}")))?;
+        space_modes.insert(default_arith.name().to_string(), Some(ArithMode::Grained));
         spaces.insert(default_arith.name().to_string(), default_arith);
+
+        let recorded_arith = recorded_zero_arithmetic_space()
+            .map_err(|e| LangError::new(format!("Failed to load built-in space: {e}")))?;
+        space_modes.insert(
+            recorded_arith.name().to_string(),
+            Some(ArithMode::RecordedZero),
+        );
+        spaces.insert(recorded_arith.name().to_string(), recorded_arith);
+
         Ok(Self {
             interactive,
             collect_notes,
@@ -318,6 +416,7 @@ impl Env {
             call_stack: Vec::new(),
             eval_steps: 0,
             spaces,
+            space_modes,
             outputs: Vec::new(),
             proofs: Vec::new(),
             checks_passed: 0,
@@ -1497,27 +1596,37 @@ impl Env {
     // -------------------------------------------------------------------------
 
     fn exec_space(&mut self, decl: &SpaceDecl) -> LangResult<()> {
+        if is_reserved_builtin_space_name(&decl.name) {
+            return Err(LangError::at(
+                decl.line,
+                format!(
+                    "Cannot declare space \"{}\": that name is reserved for a built-in arithmetic space.",
+                    decl.name
+                ),
+            ));
+        }
         if self.spaces.contains_key(&decl.name) {
             return Err(LangError::at(
                 decl.line,
                 format!("Space \"{}\" is already declared.", decl.name),
             ));
         }
-        let mut space = match &decl.extends {
-            Some(parent_name) => {
+        let (mut space, arith_mode) = match &decl.extends {
+            Some(parent_raw) => {
+                let parent_name = resolve_builtin_space_alias(parent_raw);
                 let Some(parent) = self.spaces.get(parent_name) else {
                     return Err(LangError::at(
                         decl.line,
-                        format!(
-                            "Cannot extend space \"{parent_name}\" because it is not declared."
-                        ),
+                        format!("Cannot extend space \"{parent_raw}\" because it is not declared."),
                     ));
                 };
-                parent.extend(&decl.name)
+                let mode = self.space_modes.get(parent_name).copied().flatten();
+                (parent.extend(&decl.name), mode)
             }
-            None => Space::new(&decl.name),
+            None => (Space::new(&decl.name), None),
         };
 
+        let mut new_grains = BTreeSet::new();
         for item in &decl.items {
             match item {
                 SpaceItem::Kinds { line, names } => {
@@ -1529,6 +1638,26 @@ impl Env {
                 }
                 SpaceItem::Symbols { line, names, kind } => {
                     for sym in names {
+                        if arith_mode.is_some() && is_amount_literal_token(sym) {
+                            if kind != "Amount" {
+                                return Err(LangError::at(
+                                    *line,
+                                    format!(
+                                        "Concrete literal \"{sym}\" in an arithmetic space must have kind \"Amount\", not \"{kind}\"."
+                                    ),
+                                ));
+                            }
+                            parse_amount_literal(
+                                *line,
+                                sym,
+                                self.grain_table.as_ref(),
+                                &self.extensions,
+                                &mut new_grains,
+                            )?;
+                            if space.has_symbol(sym) {
+                                continue;
+                            }
+                        }
                         space
                             .add_symbol(sym, kind)
                             .map_err(|e| LangError::at(*line, e.message))?;
@@ -1552,6 +1681,36 @@ impl Env {
                     conditions,
                     conclusion,
                 } => {
+                    if is_reserved_proof_reason_name(name) {
+                        return Err(LangError::at(
+                            *line,
+                            format!(
+                                "Cannot name a rule \"{name}\" because \"{name}\" is a built-in proof step."
+                            ),
+                        ));
+                    }
+                    if arith_mode.is_some() {
+                        for cond in conditions {
+                            register_space_claim_literals(
+                                *line,
+                                cond,
+                                vars,
+                                &mut space,
+                                self.grain_table.as_ref(),
+                                &self.extensions,
+                                &mut new_grains,
+                            )?;
+                        }
+                        register_space_claim_literals(
+                            *line,
+                            conclusion,
+                            vars,
+                            &mut space,
+                            self.grain_table.as_ref(),
+                            &self.extensions,
+                            &mut new_grains,
+                        )?;
+                    }
                     let core_conds: Vec<Claim> =
                         conditions.iter().map(|c| lower_claim(c, vars)).collect();
                     let core_concl = lower_claim(conclusion, vars);
@@ -1573,6 +1732,11 @@ impl Env {
             }
         }
 
+        if arith_mode.is_some() {
+            self.has_run_arith = true;
+            self.used_grains.extend(new_grains);
+        }
+        self.space_modes.insert(decl.name.clone(), arith_mode);
         self.spaces.insert(decl.name.clone(), space);
         Ok(())
     }
@@ -1591,16 +1755,56 @@ impl Env {
             ));
         }
         validate_step_numbers(&decl.steps)?;
-        let Some(space) = self.spaces.get(&decl.space_name) else {
+        let space_key = resolve_builtin_space_alias(&decl.space_name);
+        let Some(base_space) = self.spaces.get(space_key) else {
             return Err(LangError::at(
                 decl.line,
                 format!("Proof references undeclared space \"{}\".", decl.space_name),
             ));
         };
+        let arith_mode = self.space_modes.get(space_key).copied().flatten();
+        let mut working_space = base_space.clone();
+        let mut new_grains = BTreeSet::new();
+
+        if arith_mode.is_some() {
+            for goal in &decl.goals {
+                register_proof_claim_literals(
+                    decl.line,
+                    goal,
+                    &decl.vars,
+                    &mut working_space,
+                    self.grain_table.as_ref(),
+                    &self.extensions,
+                    &mut new_grains,
+                )?;
+            }
+            register_steps_literals(
+                &decl.steps,
+                &decl.vars,
+                &mut working_space,
+                self.grain_table.as_ref(),
+                &self.extensions,
+                &mut new_grains,
+            )?;
+            for item in &decl.conclusions {
+                if let Some(claim) = &item.claim {
+                    register_proof_claim_literals(
+                        item.line,
+                        claim,
+                        &decl.vars,
+                        &mut working_space,
+                        self.grain_table.as_ref(),
+                        &self.extensions,
+                        &mut new_grains,
+                    )?;
+                }
+            }
+        }
+
         let title = decl
             .goals
             .iter()
-            .map(|g| format!("({})", format_proof_claim(g, space, &decl.vars)))
+            .map(|g| format!("({})", format_proof_claim(g, &working_space, &decl.vars)))
             .collect::<Vec<_>>()
             .join(" and ");
         let mut script = ProofScript::new(title);
@@ -1609,17 +1813,25 @@ impl Env {
                 .add_var(vname, vkind)
                 .map_err(|e| LangError::at(decl.line, e.message))?;
         }
+
+        let mut witness_ctx = ProofWitnessCtx {
+            arith_mode,
+            grain_table: self.grain_table.as_ref(),
+            extensions: &self.extensions,
+            next_id: 1,
+            witnesses: Vec::new(),
+        };
         for numbered in &decl.steps {
-            script.push(lower_step(numbered, &decl.vars, false)?);
+            script.push(lower_step(numbered, &decl.vars, false, &mut witness_ctx)?);
         }
-        let verified = verify_proof(space, &script).map_err(|e| {
+        let verified = verify_proof(&working_space, &script).map_err(|e| {
             let line = e
                 .step
                 .and_then(|s| decl.steps.get(s.saturating_sub(1)))
                 .map_or(decl.line, |ns| ns.line);
             LangError::at(line, e.to_string())
         })?;
-        verify_written_claims(space, &decl.vars, &decl.steps, verified.steps())?;
+        verify_written_claims(&working_space, &decl.vars, &decl.steps, verified.steps())?;
         let mut cited_facts: Vec<&Fact> = Vec::with_capacity(decl.conclusions.len());
         for item in &decl.conclusions {
             let Some(step) = verified.step(item.from_step) else {
@@ -1638,10 +1850,10 @@ impl Env {
                         item.line,
                         format!(
                             "`Conclusion:` claims ({}) from line {}, but line {} proved ({}).",
-                            format_proof_claim(claim, space, &decl.vars),
+                            format_proof_claim(claim, &working_space, &decl.vars),
                             item.from_step,
                             item.from_step,
-                            step.fact().format_in(space),
+                            step.fact().format_in(&working_space),
                         ),
                     ));
                 }
@@ -1657,15 +1869,20 @@ impl Env {
                     decl.line,
                     format!(
                         "Proof did not establish and cite its stated goal ({}) in `Conclusion:`.",
-                        format_proof_claim(goal, space, &decl.vars),
+                        format_proof_claim(goal, &working_space, &decl.vars),
                     ),
                 ));
             }
+        }
+        if arith_mode.is_some() {
+            self.has_run_arith = true;
+            self.used_grains.extend(new_grains);
         }
         let cited_steps: Vec<usize> = decl.conclusions.iter().map(|c| c.from_step).collect();
         self.proofs.push(CheckedProof {
             proof: verified,
             cited_steps,
+            arithmetic_witnesses: witness_ctx.witnesses,
         });
         Ok(())
     }
@@ -2396,10 +2613,361 @@ fn resolve_step_ref(
     }
 }
 
+struct ProofWitnessCtx<'a> {
+    arith_mode: Option<ArithMode>,
+    grain_table: Option<&'a GrainTable>,
+    extensions: &'a BTreeMap<String, SignedCount>,
+    next_id: usize,
+    witnesses: Vec<ArithmeticWitness>,
+}
+
+fn is_reserved_proof_reason_name(name: &str) -> bool {
+    matches!(
+        name,
+        "same"
+            | "flip"
+            | "chain"
+            | "replace"
+            | "tree"
+            | "arithmetic"
+            | "conflict"
+            | "contradiction"
+    )
+}
+
+fn is_amount_literal_token(name: &str) -> bool {
+    name.chars().next().is_some_and(|c| c.is_ascii_digit())
+}
+
+fn parse_amount_literal(
+    line: usize,
+    raw: &str,
+    grain_table: Option<&GrainTable>,
+    extensions: &BTreeMap<String, SignedCount>,
+    used_grains: &mut BTreeSet<String>,
+) -> LangResult<Amount> {
+    let tokens = lex(raw).map_err(|e| LangError::at(line, e.message))?;
+    match tokens.as_slice() {
+        [tok, eof] if matches!(eof.kind, TokenKind::Eof) => match &tok.kind {
+            TokenKind::Int(digits) => {
+                let count = Count::parse(digits).map_err(|e| LangError::at(line, e.message))?;
+                Ok(Amount::bare(count))
+            }
+            TokenKind::Grained {
+                digits, factors, ..
+            } => {
+                for (name, _) in factors {
+                    if let Some(law) = extensions.get(name) {
+                        return Err(LangError::at(
+                            line,
+                            format!(
+                                "\"{name}\" is an algebraic extension ({name}^2 = {law}), not a physical grain."
+                            ),
+                        ));
+                    }
+                }
+                let count = Count::parse(digits).map_err(|e| LangError::at(line, e.message))?;
+                let mut unit = Unit::bare();
+                for (name, exp) in factors {
+                    let single = Unit::of(name)
+                        .and_then(|u| u.pow(*exp))
+                        .map_err(|e| LangError::at(line, e.message))?;
+                    unit = unit
+                        .pair(&single)
+                        .map_err(|e| LangError::at(line, e.message))?;
+                    used_grains.insert(name.clone());
+                }
+                if let Some(table) = grain_table {
+                    let (base_unit, scale) = table
+                        .resolve_unit(&unit)
+                        .map_err(|e| LangError::at(line, e.message))?;
+                    Ok(Amount::of(count.mul(&scale), base_unit))
+                } else {
+                    Ok(Amount::of(count, unit))
+                }
+            }
+            _ => Err(LangError::at(
+                line,
+                format!("\"{raw}\" is not a valid concrete Amount literal."),
+            )),
+        },
+        _ => Err(LangError::at(
+            line,
+            format!("\"{raw}\" is not a valid concrete Amount literal."),
+        )),
+    }
+}
+
+fn register_space_expr_literals(
+    line: usize,
+    expr: &SpaceExpr,
+    vars: &BTreeMap<String, String>,
+    space: &mut Space,
+    grain_table: Option<&GrainTable>,
+    extensions: &BTreeMap<String, SignedCount>,
+    used_grains: &mut BTreeSet<String>,
+) -> LangResult<()> {
+    match expr {
+        SpaceExpr::Atom(name) => {
+            if !vars.contains_key(name) && is_amount_literal_token(name) {
+                parse_amount_literal(line, name, grain_table, extensions, used_grains)?;
+                if space.has_symbol(name) {
+                    let kind = space
+                        .check_expr(&Expression::symbol(name), &BTreeMap::new())
+                        .map_err(|e| LangError::at(line, e.message))?;
+                    if kind != "Amount" {
+                        return Err(LangError::at(
+                            line,
+                            format!(
+                                "Concrete literal \"{name}\" in an arithmetic space must have kind \"Amount\", not \"{kind}\"."
+                            ),
+                        ));
+                    }
+                } else {
+                    space
+                        .add_symbol(name, "Amount")
+                        .map_err(|e| LangError::at(line, e.message))?;
+                }
+            }
+            Ok(())
+        }
+        SpaceExpr::Prefix { arg, .. } => register_space_expr_literals(
+            line,
+            arg,
+            vars,
+            space,
+            grain_table,
+            extensions,
+            used_grains,
+        ),
+        SpaceExpr::Infix { left, right, .. } => {
+            register_space_expr_literals(
+                line,
+                left,
+                vars,
+                space,
+                grain_table,
+                extensions,
+                used_grains,
+            )?;
+            register_space_expr_literals(
+                line,
+                right,
+                vars,
+                space,
+                grain_table,
+                extensions,
+                used_grains,
+            )
+        }
+        SpaceExpr::Call { args, .. } => {
+            for arg in args {
+                register_space_expr_literals(
+                    line,
+                    arg,
+                    vars,
+                    space,
+                    grain_table,
+                    extensions,
+                    used_grains,
+                )?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn register_space_claim_literals(
+    line: usize,
+    claim: &SpaceClaim,
+    vars: &BTreeMap<String, String>,
+    space: &mut Space,
+    grain_table: Option<&GrainTable>,
+    extensions: &BTreeMap<String, SignedCount>,
+    used_grains: &mut BTreeSet<String>,
+) -> LangResult<()> {
+    match claim {
+        SpaceClaim::Equal(l, r) | SpaceClaim::Distinct(l, r) => {
+            register_space_expr_literals(
+                line,
+                l,
+                vars,
+                space,
+                grain_table,
+                extensions,
+                used_grains,
+            )?;
+            register_space_expr_literals(line, r, vars, space, grain_table, extensions, used_grains)
+        }
+    }
+}
+
+fn register_proof_claim_literals(
+    line: usize,
+    claim: &ProofClaim,
+    vars: &BTreeMap<String, String>,
+    space: &mut Space,
+    grain_table: Option<&GrainTable>,
+    extensions: &BTreeMap<String, SignedCount>,
+    used_grains: &mut BTreeSet<String>,
+) -> LangResult<()> {
+    match claim {
+        ProofClaim::Equal(l, r)
+        | ProofClaim::Distinct(l, r)
+        | ProofClaim::SameStructure(l, r)
+        | ProofClaim::DifferentStructure(l, r) => {
+            register_space_expr_literals(
+                line,
+                l,
+                vars,
+                space,
+                grain_table,
+                extensions,
+                used_grains,
+            )?;
+            register_space_expr_literals(line, r, vars, space, grain_table, extensions, used_grains)
+        }
+        ProofClaim::Contradiction => Ok(()),
+    }
+}
+
+fn register_steps_literals(
+    steps: &[NumberedStep],
+    vars: &BTreeMap<String, String>,
+    space: &mut Space,
+    grain_table: Option<&GrainTable>,
+    extensions: &BTreeMap<String, SignedCount>,
+    used_grains: &mut BTreeSet<String>,
+) -> LangResult<()> {
+    for step in steps {
+        if let Some(claim) = &step.claim {
+            register_proof_claim_literals(
+                step.line,
+                claim,
+                vars,
+                space,
+                grain_table,
+                extensions,
+                used_grains,
+            )?;
+        }
+        match &step.reason {
+            ProofReason::Same(Some(expr)) => register_space_expr_literals(
+                step.line,
+                expr,
+                vars,
+                space,
+                grain_table,
+                extensions,
+                used_grains,
+            )?,
+            ProofReason::ByRule { bindings, .. } => {
+                for expr in bindings.values() {
+                    register_space_expr_literals(
+                        step.line,
+                        expr,
+                        vars,
+                        space,
+                        grain_table,
+                        extensions,
+                        used_grains,
+                    )?;
+                }
+            }
+            ProofReason::Contradiction {
+                assumption_left,
+                assumption_right,
+                steps: sub_steps,
+            } => {
+                register_space_expr_literals(
+                    step.line,
+                    assumption_left,
+                    vars,
+                    space,
+                    grain_table,
+                    extensions,
+                    used_grains,
+                )?;
+                register_space_expr_literals(
+                    step.line,
+                    assumption_right,
+                    vars,
+                    space,
+                    grain_table,
+                    extensions,
+                    used_grains,
+                )?;
+                register_steps_literals(
+                    sub_steps,
+                    vars,
+                    space,
+                    grain_table,
+                    extensions,
+                    used_grains,
+                )?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn eval_space_amount(
+    line: usize,
+    expr: &SpaceExpr,
+    vars: &BTreeMap<String, String>,
+    grain_table: Option<&GrainTable>,
+    extensions: &BTreeMap<String, SignedCount>,
+) -> LangResult<Amount> {
+    match expr {
+        SpaceExpr::Atom(name) => {
+            if vars.contains_key(name) {
+                return Err(LangError::at(
+                    line,
+                    format!(
+                        "`by arithmetic` only verifies concrete calculations, not proof variable \"{name}\"."
+                    ),
+                ));
+            }
+            if !is_amount_literal_token(name) {
+                return Err(LangError::at(
+                    line,
+                    format!(
+                        "`by arithmetic` cannot evaluate symbolic constant \"{name}\" because it has no fixed numeric value."
+                    ),
+                ));
+            }
+            let mut ignored = BTreeSet::new();
+            parse_amount_literal(line, name, grain_table, extensions, &mut ignored)
+        }
+        SpaceExpr::Infix { op, left, right } => {
+            let l = eval_space_amount(line, left, vars, grain_table, extensions)?;
+            let r = eval_space_amount(line, right, vars, grain_table, extensions)?;
+            match op.as_str() {
+                "+" => Ok(l.add(&r)),
+                "*" => l.pair(&r).map_err(|e| LangError::at(line, e.message)),
+                other => Err(LangError::at(
+                    line,
+                    format!(
+                        "`by arithmetic` currently supports concrete `Amount` literals, `+`, and `*`, not operation \"{other}\"."
+                    ),
+                )),
+            }
+        }
+        SpaceExpr::Prefix { op, .. } | SpaceExpr::Call { op, .. } => Err(LangError::at(
+            line,
+            format!(
+                "`by arithmetic` cannot evaluate operation \"{op}\"; only concrete `Amount` literals, `+`, and `*` are evaluated."
+            ),
+        )),
+    }
+}
+
 fn lower_step(
     numbered: &NumberedStep,
     vars: &BTreeMap<String, String>,
     in_contradiction: bool,
+    witness_ctx: &mut ProofWitnessCtx<'_>,
 ) -> LangResult<Step> {
     let line = numbered.line;
     let n = numbered.number;
@@ -2463,6 +3031,90 @@ fn lower_step(
                 ),
             )),
         },
+        ProofReason::Arithmetic => {
+            let Some(mode) = witness_ctx.arith_mode else {
+                return Err(LangError::at(
+                    line,
+                    format!(
+                        "Step {n}: `by arithmetic` can only be used in \"Grained Arithmetic\" (\"GRA\"), \"Recorded Zero Arithmetic\" (\"RZA\"), or a space starting with one of them."
+                    ),
+                ));
+            };
+            let (left_expr, right_expr, expect_equal) = match &numbered.claim {
+                Some(ProofClaim::Equal(l, r)) => (l, r, true),
+                Some(ProofClaim::Distinct(l, r)) => (l, r, false),
+                _ => {
+                    return Err(LangError::at(
+                        line,
+                        format!(
+                            "Step {n}: `by arithmetic` requires an explicit `left = right` or `left != right` claim."
+                        ),
+                    ));
+                }
+            };
+            let left_val = eval_space_amount(
+                line,
+                left_expr,
+                vars,
+                witness_ctx.grain_table,
+                witness_ctx.extensions,
+            )?;
+            let right_val = eval_space_amount(
+                line,
+                right_expr,
+                vars,
+                witness_ctx.grain_table,
+                witness_ctx.extensions,
+            )?;
+            let is_equal = match mode {
+                ArithMode::Grained => left_val.same_value(&right_val),
+                ArithMode::RecordedZero => left_val == right_val,
+            };
+            if expect_equal != is_equal {
+                let mode_label = mode.label();
+                let detail = if is_equal {
+                    if left_val == right_val {
+                        format!(
+                            "both ({left_expr}) and ({right_expr}) evaluate to {left_val}"
+                        )
+                    } else {
+                        format!(
+                            "({left_expr}) evaluates to {left_val} and ({right_expr}) evaluates to {right_val}, which have the same value in {mode_label} (use \"RZA\" if recorded zeros must stay distinct)"
+                        )
+                    }
+                } else if left_val.same_value(&right_val) {
+                    format!(
+                        "({left_expr}) evaluates to {left_val} and ({right_expr}) evaluates to {right_val} (same counts, but different recorded zero grains in {mode_label})"
+                    )
+                } else {
+                    format!(
+                        "({left_expr}) evaluates to {left_val}, which does not equal ({right_expr}) = {right_val}"
+                    )
+                };
+                return Err(LangError::at(
+                    line,
+                    format!("Step {n}: arithmetic check failed in {mode_label}: {detail}."),
+                ));
+            }
+            let id = witness_ctx.next_id;
+            witness_ctx.next_id = witness_ctx.next_id.saturating_add(1);
+            witness_ctx.witnesses.push(ArithmeticWitness {
+                id,
+                mode,
+                left_value: left_val,
+                right_value: right_val,
+            });
+            let claim = if expect_equal {
+                Claim::equal(lower_expr(left_expr, vars), lower_expr(right_expr, vars))
+            } else {
+                Claim::distinct(lower_expr(left_expr, vars), lower_expr(right_expr, vars))
+            };
+            Ok(Step::External {
+                id,
+                claim,
+                label: format!("by arithmetic ({})", mode.label()),
+            })
+        }
         ProofReason::Conflict(eq, neq) => {
             if let Some(claim) = &numbered.claim {
                 if !matches!(claim, ProofClaim::Contradiction) {
@@ -2498,7 +3150,7 @@ fn lower_step(
             }
             let mut lowered_steps = Vec::with_capacity(steps.len());
             for sub in steps {
-                lowered_steps.push(lower_step(sub, vars, true)?);
+                lowered_steps.push(lower_step(sub, vars, true, witness_ctx)?);
             }
             Ok(Step::ProveDistinct {
                 left: lower_expr(assumption_left, vars),

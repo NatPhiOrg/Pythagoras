@@ -105,6 +105,14 @@ fn amounts_differences_and_directions_keep_grains_distinct() {
     assert_ne!(zero_px, zero_tick);
     assert_eq!(zero_px.add(&zero_px), zero_px);
     assert_eq!(zero_px.add(&zero_tick).to_string(), "0px + 0tick");
+    assert!(zero_px.same_value(&Amount::zero()));
+    assert!(zero_px.same_value(&zero_tick));
+    assert!(Amount::grain(1u64, "px")
+        .unwrap()
+        .same_value(&Amount::grain(1u64, "px").unwrap().add(&zero_tick)));
+    assert!(!Amount::grain(1u64, "px")
+        .unwrap()
+        .same_value(&Amount::grain(1u64, "tick").unwrap()));
     assert_eq!(
         zero_px.add(&zero_px.add(&zero_tick)),
         zero_px.add(&zero_px).add(&zero_tick)

@@ -84,6 +84,16 @@ impl Amount {
         self.terms.values().all(Count::is_zero)
     }
 
+    /// Returns `true` when two amounts have the exact same nonzero count for every unit,
+    /// ignoring recorded zero-valued grains (`1px` and `1px + 0tick` have the same value;
+    /// `0px` and `0` have the same value).
+    pub fn same_value(&self, other: &Self) -> bool {
+        self.terms
+            .iter()
+            .filter(|(_, count)| !count.is_zero())
+            .eq(other.terms.iter().filter(|(_, count)| !count.is_zero()))
+    }
+
     /// All `(unit, count)` terms in canonical unit order (including explicit zero terms).
     pub fn terms(&self) -> &BTreeMap<Unit, Count> {
         &self.terms

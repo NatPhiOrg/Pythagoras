@@ -557,6 +557,8 @@ pub enum ProofReason {
     },
     /// `by tree` (direct expression-tree inspection)
     Tree,
+    /// `by arithmetic` (verified concrete Layer 1 arithmetic calculation in `"GRA"` / `"RZA"`)
+    Arithmetic,
     /// `by conflict <equal_ref>, <distinct_ref>` (non-contradiction)
     Conflict(StepRef, StepRef),
     /// `by contradiction assuming <left> = <right> [ 1. ... ]`

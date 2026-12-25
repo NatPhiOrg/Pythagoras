@@ -125,13 +125,22 @@ fn is_reserved_word(word: &str) -> bool {
             | "in"
             | "direction"
             | "of"
+            | "GRA"
+            | "RZA"
     )
 }
 
 fn is_reserved_proof_reason(word: &str) -> bool {
     matches!(
         word,
-        "same" | "flip" | "chain" | "replace" | "tree" | "conflict" | "contradiction"
+        "same"
+            | "flip"
+            | "chain"
+            | "replace"
+            | "tree"
+            | "arithmetic"
+            | "conflict"
+            | "contradiction"
     )
 }
 
@@ -1759,6 +1768,9 @@ impl Parser {
         }
         if self.consume_word("tree") {
             return Ok(ProofReason::Tree);
+        }
+        if self.consume_word("arithmetic") {
+            return Ok(ProofReason::Arithmetic);
         }
         if self.consume_word("conflict") {
             let (eq, neq) = self.parse_two_step_refs("conflict")?;

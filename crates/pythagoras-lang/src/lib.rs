@@ -11,8 +11,10 @@ pub mod format;
 pub mod lexer;
 pub mod parser;
 
-pub use builtin_spaces::grained_arithmetic_space;
+pub use builtin_spaces::{grained_arithmetic_space, recorded_zero_arithmetic_space};
 pub use error::{LangError, LangResult};
-pub use eval::{eval_program, run_source, CheckedProof, RunReport, Session, Value};
+pub use eval::{
+    eval_program, run_source, ArithMode, ArithmeticWitness, CheckedProof, RunReport, Session, Value,
+};
 pub use format::{compact_source, expand_source};
 pub use parser::parse;

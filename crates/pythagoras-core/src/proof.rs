@@ -192,6 +192,17 @@ pub enum Step {
         /// Derived subproof steps numbered `1, 2, ...` (step `0` refers to the temporary assumption `left = right`).
         steps: Vec<Step>,
     },
+    /// An external verified premise supplied by a higher-layer checker (such as a
+    /// concrete Layer 1 arithmetic calculation). Layer 0 type-checks the ground claim
+    /// against the active [`Space`] and records its `id` inside [`VerifiedProof`].
+    External {
+        /// Unique caller-assigned identifier for this external premise within the proof.
+        id: usize,
+        /// The ground claim (`Equal` or `Distinct`) verified by the external checker.
+        claim: Claim,
+        /// Short plain-English origin label (for example `"by arithmetic"`).
+        label: String,
+    },
 }
 
 impl Step {
@@ -284,6 +295,7 @@ pub struct VerifiedStep {
     sub_steps: Vec<VerifiedStep>,
     uses_assumption: bool,
     has_independent_conflict: bool,
+    external_premise_id: Option<usize>,
 }
 
 impl VerifiedStep {
@@ -312,6 +324,11 @@ impl VerifiedStep {
     pub fn has_independent_conflict(&self) -> bool {
         self.has_independent_conflict
     }
+
+    /// Returns the caller-assigned external premise ID if this step came from [`Step::External`].
+    pub fn external_premise_id(&self) -> Option<usize> {
+        self.external_premise_id
+    }
 }
 
 /// The sealed, tamper-proof record of a valid proof, bound to the exact [`Space`]
@@ -322,6 +339,7 @@ pub struct VerifiedProof {
     space: Space,
     vars: BTreeMap<String, String>,
     steps: Vec<VerifiedStep>,
+    external_premises: Vec<(usize, Fact)>,
 }
 
 impl VerifiedProof {
@@ -343,6 +361,12 @@ impl VerifiedProof {
     /// All verified steps in order (`steps()[0]` is step 1).
     pub fn steps(&self) -> &[VerifiedStep] {
         &self.steps
+    }
+
+    /// Every external premise `(id, fact)` relied upon anywhere in this proof
+    /// (empty for pure Layer 0 proofs with no [`Step::External`] steps).
+    pub fn external_premises(&self) -> &[(usize, Fact)] {
+        &self.external_premises
     }
 
     /// Look up one verified step by its 1-based step number.
@@ -773,13 +797,21 @@ pub fn verify_proof(space: &Space, script: &ProofScript) -> CoreResult<VerifiedP
         ));
     }
 
-    let verified_steps = verify_steps(space, &script.vars, &script.steps, None)?;
+    let mut external_premises = Vec::new();
+    let verified_steps = verify_steps(
+        space,
+        &script.vars,
+        &script.steps,
+        None,
+        &mut external_premises,
+    )?;
 
     Ok(VerifiedProof {
         title: script.title.clone(),
         space: space.clone(),
         vars: script.vars.clone(),
         steps: verified_steps,
+        external_premises,
     })
 }
 
@@ -788,6 +820,7 @@ fn verify_steps(
     proof_vars: &BTreeMap<String, String>,
     steps: &[Step],
     assumption: Option<&VerifiedStep>,
+    external_premises: &mut Vec<(usize, Fact)>,
 ) -> CoreResult<Vec<VerifiedStep>> {
     let mut verified_steps: Vec<VerifiedStep> = Vec::with_capacity(steps.len());
     for step in steps {
@@ -796,7 +829,8 @@ fn verify_steps(
             Step::Same(_)
             | Step::SameStructure { .. }
             | Step::DifferentStructure { .. }
-            | Step::ProveDistinct { .. } => false,
+            | Step::ProveDistinct { .. }
+            | Step::External { .. } => false,
             Step::Flip(prev) => step_uses_assumption(assumption, &verified_steps, *prev),
             Step::Chain(a, b) => {
                 step_uses_assumption(assumption, &verified_steps, *a)
@@ -818,6 +852,7 @@ fn verify_steps(
         };
         let mut sub_steps = Vec::new();
         let mut has_independent_conflict = false;
+        let mut external_premise_id = None;
         let (fact, reason) = match step {
             Step::Same(expr) => {
                 let kind = space
@@ -1211,9 +1246,16 @@ fn verify_steps(
                     sub_steps: Vec::new(),
                     uses_assumption: true,
                     has_independent_conflict: false,
+                    external_premise_id: None,
                 };
-                let derived = verify_steps(space, proof_vars, steps, Some(&temp_assumption))
-                    .map_err(|e| e.at_step(step_num))?;
+                let derived = verify_steps(
+                    space,
+                    proof_vars,
+                    steps,
+                    Some(&temp_assumption),
+                    external_premises,
+                )
+                .map_err(|e| e.at_step(step_num))?;
                 let mut combined = Vec::with_capacity(derived.len().saturating_add(1));
                 combined.push(temp_assumption);
                 combined.extend(derived);
@@ -1244,6 +1286,64 @@ fn verify_steps(
                     ),
                 )
             }
+            Step::External { id, claim, label } => {
+                if external_premises
+                    .iter()
+                    .any(|(existing_id, _)| existing_id == id)
+                {
+                    return Err(CoreError::new(
+                        ErrorCategory::InvalidProof,
+                        format!(
+                            "External premise ID #{id} is used more than once in the same proof."
+                        ),
+                    )
+                    .at_step(step_num));
+                }
+                let no_vars = BTreeMap::new();
+                let (left, right, is_equal) = match claim {
+                    Claim::Equal { left, right } => (left, right, true),
+                    Claim::Distinct { left, right } => (left, right, false),
+                };
+                let left_kind = space
+                    .check_expr(left, &no_vars)
+                    .map_err(|e| e.at_step(step_num))?;
+                let right_kind = space
+                    .check_expr(right, &no_vars)
+                    .map_err(|e| e.at_step(step_num))?;
+                if left_kind != right_kind {
+                    return Err(CoreError::new(
+                        ErrorCategory::KindMismatch,
+                        format!(
+                            "External premise #{id} connects different kinds: {} has kind \"{left_kind}\", while {} has kind \"{right_kind}\".",
+                            space.format_grouped(left),
+                            space.format_grouped(right),
+                        ),
+                    )
+                    .at_step(step_num));
+                }
+                let fact = if is_equal {
+                    Fact::Equal {
+                        left: left.clone(),
+                        right: right.clone(),
+                        kind: left_kind,
+                    }
+                } else {
+                    Fact::Distinct {
+                        left: left.clone(),
+                        right: right.clone(),
+                        kind: left_kind,
+                    }
+                };
+                external_premises.push((*id, fact.clone()));
+                external_premise_id = Some(*id);
+                let clean_label = sanitize_header(label.trim());
+                let reason = if clean_label.is_empty() {
+                    format!("by external premise #{id}")
+                } else {
+                    clean_label
+                };
+                (fact, reason)
+            }
         };
 
         verified_steps.push(VerifiedStep {
@@ -1253,6 +1353,7 @@ fn verify_steps(
             sub_steps,
             uses_assumption,
             has_independent_conflict,
+            external_premise_id,
         });
     }
 

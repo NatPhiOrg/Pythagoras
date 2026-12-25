@@ -124,7 +124,7 @@ fn render_program(
             }
             Stmt::Proof(decl) => {
                 if let Some(checked) = proofs.get(proof_idx) {
-                    blocks.push(fmt_proof_decl(decl, checked.proof(), expanded));
+                    blocks.push(fmt_proof_decl(decl, checked, expanded));
                     proof_idx = proof_idx.saturating_add(1);
                 }
                 i = i.saturating_add(1);
@@ -279,7 +279,8 @@ fn fmt_space_decl(decl: &SpaceDecl) -> String {
     lines.join("\n")
 }
 
-fn fmt_proof_decl(decl: &ProofDecl, verified: &VerifiedProof, expanded: bool) -> String {
+fn fmt_proof_decl(decl: &ProofDecl, checked: &CheckedProof, expanded: bool) -> String {
+    let verified = checked.proof();
     let space = verified.space();
     let mut lines = Vec::new();
 
@@ -320,6 +321,7 @@ fn fmt_proof_decl(decl: &ProofDecl, verified: &VerifiedProof, expanded: bool) ->
     lines.push("{".to_string());
     fmt_steps(
         space,
+        checked,
         &decl.steps,
         verified.steps(),
         2,
@@ -359,6 +361,7 @@ fn fmt_proof_decl(decl: &ProofDecl, verified: &VerifiedProof, expanded: bool) ->
 
 fn fmt_steps(
     space: &Space,
+    checked: &CheckedProof,
     ast_steps: &[NumberedStep],
     verified_steps: &[VerifiedStep],
     indent: usize,
@@ -410,6 +413,7 @@ fn fmt_steps(
                     .map_or(&[][..], |(_, rest)| rest);
                 fmt_steps(
                     space,
+                    checked,
                     sub_ast,
                     derived_ver,
                     indent.saturating_add(2),
@@ -429,8 +433,16 @@ fn fmt_steps(
                         .saturating_add(3);
                     let spaces = " ".repeat(gap);
                     let reason_str = fmt_reason(&ast.reason, true, ver.fact(), space);
+                    let suffix = if matches!(ast.reason, ProofReason::Arithmetic) {
+                        ver.external_premise_id()
+                            .and_then(|id| checked.arithmetic_witness(id))
+                            .map(|w| format!("  # {}", w.summary()))
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
                     out.push(format!(
-                        "{pad}{}. {claim_str}{spaces}by {reason_str}",
+                        "{pad}{}. {claim_str}{spaces}by {reason_str}{suffix}",
                         ast.number
                     ));
                 } else {
@@ -438,6 +450,10 @@ fn fmt_steps(
                         ProofReason::Tree => {
                             let claim_str = fmt_fact_as_claim(space, ver.fact());
                             out.push(format!("{pad}{}. {claim_str} by tree", ast.number));
+                        }
+                        ProofReason::Arithmetic => {
+                            let claim_str = fmt_fact_as_claim(space, ver.fact());
+                            out.push(format!("{pad}{}. {claim_str} by arithmetic", ast.number));
                         }
                         _ => {
                             let reason_str = fmt_reason(&ast.reason, false, ver.fact(), space);
@@ -517,6 +533,7 @@ fn fmt_reason(reason: &ProofReason, expanded: bool, fact: &Fact, space: &Space) 
             out
         }
         ProofReason::Tree => "tree".to_string(),
+        ProofReason::Arithmetic => "arithmetic".to_string(),
         ProofReason::Conflict(a, b) => {
             if expanded {
                 match (*a, *b) {
@@ -629,6 +646,7 @@ struct ProofUsage {
     used_chain: bool,
     used_replace: bool,
     used_tree: bool,
+    used_arithmetic: bool,
     used_conflict: bool,
     used_contradiction: bool,
 }
@@ -680,6 +698,7 @@ fn collect_steps_usage(
                 usage.rules.insert(rule.clone());
             }
             ProofReason::Tree => usage.used_tree = true,
+            ProofReason::Arithmetic => usage.used_arithmetic = true,
             ProofReason::Conflict(_, _) => usage.used_conflict = true,
             ProofReason::Contradiction { steps, .. } => {
                 usage.used_contradiction = true;
@@ -771,6 +790,9 @@ fn append_glossary(decl: &ProofDecl, verified: &VerifiedProof, out: &mut Vec<Str
     }
     if usage.used_tree {
         logic_notes.push("tree                       inspect expression tree shape directly");
+    }
+    if usage.used_arithmetic {
+        logic_notes.push("arithmetic                 verify a concrete Layer 1 calculation");
     }
     if usage.used_conflict {
         logic_notes
