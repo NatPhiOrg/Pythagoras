@@ -392,13 +392,26 @@ impl Parser {
         if self.consume_word("prove") {
             return Ok(Stmt::Proof(self.parse_proof(line)?));
         }
-        Err(LangError::at(
-            line,
-            format!(
-                "Expected a statement (grains, let, define, show, check, space, or prove), but found {}.",
-                self.peek().kind
-            ),
-        ))
+        let expr = self.parse_arith_expr()?;
+        if matches!(
+            self.peek().kind,
+            TokenKind::EqEq
+                | TokenKind::NotEq
+                | TokenKind::Lt
+                | TokenKind::LtEq
+                | TokenKind::Gt
+                | TokenKind::GtEq
+        ) {
+            return Err(LangError::at(
+                self.line(),
+                format!(
+                    "Unexpected {} after expression. Did you mean `check ...`?",
+                    self.peek().kind
+                ),
+            ));
+        }
+        self.expect_stmt_end()?;
+        Ok(Stmt::Expr { line, expr })
     }
 
     fn parse_define(&mut self, line: usize) -> LangResult<Stmt> {

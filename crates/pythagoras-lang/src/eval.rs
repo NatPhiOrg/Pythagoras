@@ -696,6 +696,17 @@ impl Env {
                     Ok(StmtNote::None)
                 }
             }
+            Stmt::Expr { expr, .. } => {
+                let (val, note) = if self.collect_notes {
+                    self.eval_arith_traced(expr)?
+                } else {
+                    (self.eval_arith(expr)?, StmtNote::None)
+                };
+                self.has_run_arith = true;
+                collect_expr_grains(expr, &mut self.used_grains);
+                self.outputs.push(val.to_string());
+                Ok(note)
+            }
             Stmt::Check { line, check } => {
                 let note = self.exec_check(*line, check)?;
                 self.has_run_arith = true;

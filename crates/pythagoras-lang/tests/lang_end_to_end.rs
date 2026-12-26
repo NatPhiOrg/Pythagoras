@@ -2082,6 +2082,33 @@ fn diagnostics_cli_help_topics_and_howto_examples_verify_cleanly() {
 }
 
 #[test]
+fn bare_top_level_expressions_work_with_optional_show() {
+    let bare_src = r#"
+        let m = measure 47mm by 10mm
+        steps of m
+        remainder of m
+        3a + 4a
+        show 5a
+    "#;
+    let bare_report = run_source(bare_src).unwrap();
+    assert_eq!(bare_report.outputs, vec!["+4", "7mm", "7a", "5a"]);
+
+    let bare_exp = expand_source(bare_src).unwrap();
+    assert!(bare_exp.contains("3a + 4a"));
+    assert!(bare_exp.contains("# = 7a"));
+    assert!(bare_exp.contains("show 5a"));
+    assert_eq!(run_source(&bare_exp).unwrap().outputs, bare_report.outputs);
+
+    let bare_cmp = compact_source(&bare_exp).unwrap();
+    assert_eq!(run_source(&bare_cmp).unwrap().outputs, bare_report.outputs);
+
+    // Bare comparison without `check` gives a friendly hint, and `grains` after a bare expr fails.
+    let cmp_hint = run_source("3a + 4a == 7a\n").unwrap_err().to_string();
+    assert!(cmp_hint.contains("check"), "{cmp_hint}");
+    assert!(run_source("3px + 4px\ngrains { base px }\n").is_err());
+}
+
+#[test]
 fn lang_source_contains_zero_float_types() {
     let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in fs::read_dir(&src_dir).unwrap() {

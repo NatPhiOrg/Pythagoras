@@ -53,11 +53,18 @@ pub enum Stmt {
         /// Signed integer `k` in `symbol^2 = k` (stored as text, e.g. `"-1"`, `"0"`, `"2"`).
         square_law: String,
     },
-    /// A `show expr` output statement.
+    /// A `show expr` explicit output statement (optional alias for a bare expression).
     Show {
         /// 1-based source line.
         line: usize,
         /// Expression to print.
+        expr: ArithExpr,
+    },
+    /// A bare top-level expression (`3a + 4a`, `f(4 + dx)`) evaluated and printed by `ptg run`.
+    Expr {
+        /// 1-based source line.
+        line: usize,
+        /// Expression to evaluate and print.
         expr: ArithExpr,
     },
     /// A `check ...` exact verification assertion.

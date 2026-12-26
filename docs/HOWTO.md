@@ -1,6 +1,6 @@
 # How to Use Pythagoras (`ptg`)
 
-This guide assumes no prior experience with Pythagoras or Rust. Every concept is explained in plain English before you use it, and every `.ptg` code block is runnable as written.
+This guide assumes no prior experience with Pythagoras or Rust. Every concept is explained in plain English before you use it, and every `.ptg` code block runs identically whether you type it in `ptg>` or save it in a `.ptg` file.
 
 ---
 
@@ -32,7 +32,7 @@ Those three lines already show the three core ideas of Pythagoras:
 3. **Counts and changes are separate kinds:** Pure counts are non-negative **`Amount`s** (`7a`). Subtracting produces a signed **`Difference`** (`-1a`), which always prints a leading `+` or `-` sign and knows its **direction** (`down`, `same`, or `up`).
 
 Inside `ptg>`:
-- Just type any expression on one line and press Enter — **you do not need to write `show`**.
+- Type any expression on one line and press Enter.
 - Type `help` (or `help grains`, `help ratios`, `help calculus`, `help algebra`, `help lists`, `help proofs`, `help spaces`) for quick examples. *(Note: `ptg --help` in your terminal shows CLI flags; `help <topic>` is typed inside `ptg>`.)*
 - If you start a multi-line `{ ... }` block and see `...>`, type `:abort` to cancel it or `quit` / `exit` to leave `ptg>` from anywhere.
 
@@ -44,10 +44,10 @@ Use `ptg>` for quick one-line experiments. For anything longer — especially un
 
 A `.ptg` file is just an ordinary **plain text file** whose name ends in `.ptg`. You can create and edit it in any plain-text editor (VS Code, TextEdit set to *Make Plain Text*, Notepad, nano, etc.).
 
-### The four statements you will see in `.ptg` files
-In a `.ptg` file, nothing prints unless you ask for it, and every top-level line starts with a keyword:
-- **`let name = expr`** — gives a value a permanent name in the file (unlike `ptg>`, names in a file cannot be reassigned later).
-- **`show expr`** — prints `expr`'s value when you run `ptg run` (this is why files use `show` while `ptg>` does not).
+### How lines work in a `.ptg` file
+A `.ptg` file uses the exact same expressions as `ptg>`:
+- **Bare expression** (`3a + 4a`, `steps of m`, `f(4 + dx)`) — evaluates and prints its value when you run `ptg run`. *(You can also write `show expr` optionally if you want to label an output line explicitly in a longer script.)*
+- **`let name = expr`** — gives a value a permanent name quietly (unlike `ptg>`, names in a file cannot be reassigned later).
 - **`check cond`** — checks a condition (`==`, `!=`, `<`, `<=`, `>`, `>=`, or `same_proportion(...)`) and fails with an error if it is false.
 - **`prove (...) in "Space" { ... }`** — verifies a step-by-step symbolic proof.
 
@@ -61,17 +61,17 @@ Save these 7 lines as a plain text file named `hello.ptg`:
 # Lines starting with # are comments.
 let m = measure 47mm by 10mm
 
-show m
-show steps of m
-show remainder of m
+m
+steps of m
+remainder of m
 
 check remainder of m == 7mm
 ```
 
 Run it from your terminal with any of the four `ptg` commands:
 ```sh
-ptg run hello.ptg       # runs the file and prints every `show` line (and any proofs)
-ptg check hello.ptg     # verifies syntax, `check`s, and proofs without printing `show` lines
+ptg run hello.ptg       # runs the file and prints every expression result (and any proofs)
+ptg check hello.ptg     # verifies syntax, expressions, `check`s, and proofs quietly
 ptg expand hello.ptg    # prints inline evaluated values, step notes, and proof glossaries
 ptg compact hello.ptg   # compresses code and proofs into terse machine-compact `.ptg`
 ```
@@ -104,29 +104,29 @@ Pythagoras reads parts of structured values using plain English **`<part> of <va
 
 ```ptg
 # Non-negative Amounts
-show 3a + 4a                       # 7a
-show 110a + 110/1a                 # standalone `a` is a variable; one unit is `1a`
-show 3px * 4px                     # 12px^2
-show 3px * 4tick                   # 12px·tick
-show 0px + 0tick                   # 0px + 0tick
+3a + 4a                       # 7a
+110a + 110/1a                 # standalone `a` is a variable; one unit is `1a`
+3px * 4px                     # 12px^2
+3px * 4tick                   # 12px·tick
+0px + 0tick                   # 0px + 0tick
 
 # Signed Differences (Amount widens cleanly when mixed with Difference)
-show 4a - 5a                       # -1a
-show direction (4a - 5a)           # down
-show 100 - 30 - 20                 # +50
-show (3a + 233e + 22) - (4t - 4e)  # +22 + 3a + 237e - 4t
+4a - 5a                       # -1a
+direction (4a - 5a)           # down
+100 - 30 - 20                 # +50
+(3a + 233e + 22) - (4t - 4e)  # +22 + 3a + 237e - 4t
 
 # Checked shift on a non-negative Amount (errors if below zero)
-show apply -1px to 5px             # 4px
+apply -1px to 5px             # 4px
 
 # Exact Euclidean measurement: whole steps + non-negative leftover
 let m = measure 47mm by 10mm
-show steps of m                    # +4
-show remainder of m                # 7mm
+steps of m                    # +4
+remainder of m                # 7mm
 ```
 
 ### Optional unit-conversion table (`grains { ... }`)
-If you want related units to convert automatically — and want unit typos like `0mn` caught right away — put one `grains { ... }` block at the **very top** of a file (before any `define`, `let`, `show`, `check`, or arithmetic space).
+If you want related units to convert automatically — and want unit typos like `0mn` caught right away — put one `grains { ... }` block at the **very top** of a file (before any calculations, `define`, `let`, `check`, or arithmetic space).
 - `base <name>` declares the smallest indivisible unit in a family.
 - `1<derived> = <count><existing>` defines a larger unit in terms of one already declared; all units in that family resolve down to their shared `base` grain.
 
@@ -139,7 +139,7 @@ grains {
 }
 
 check 1cm == 10mm
-show 1cm + 5mm                     # 15000px
+1cm + 5mm                     # 15000px
 ```
 
 ---
@@ -162,28 +162,28 @@ Also notice denominator grouping: `42/3y` divides `42` by `3y` (keeping `y` in t
 let r = 1/3 + 2/4
 
 # Stored records stay untouched by default
-show r                             # 1/3 + 2/4
-show 33x + 14y + 33/4q             # 33x + 14y + 33/4q  (plain quantities stay plain)
-show 42/3y                         # 42/3y  (unit stays in the denominator)
-show (42/3) * 1y                   # 42y/3  (unit in the numerator)
+r                             # 1/3 + 2/4
+33x + 14y + 33/4q             # 33x + 14y + 33/4q  (plain quantities stay plain)
+42/3y                         # 42/3y  (unit stays in the denominator)
+(42/3) * 1y                   # 42y/3  (unit in the numerator)
 
 # Explicit scale-invariance
-show combine r                     # 10/12
-show simplify r                    # 5/6
-show simplify (6/10)               # 3/5
-show cancel 2 in (6/10)            # 3/5
+combine r                     # 10/12
+simplify r                    # 5/6
+simplify (6/10)               # 3/5
+cancel 2 in (6/10)            # 3/5
 
 # Explicit unit cancellation
-show cancel 1mm in (20mm / 40mm)                  # 20/40
+cancel 1mm in (20mm / 40mm)                  # 20/40
 let raw = (47px / 10tick) * 10tick
-show raw                                          # 470px·tick/10tick
-show cancel 10tick in raw                         # 47px/1
+raw                                          # 470px·tick/10tick
+cancel 10tick in raw                         # 47px/1
 
 # Stored equality vs. proportional comparison
 check r != 5/6
 check same_proportion(r, 5/6)
 check same_proportion(3/5, 9/15)
-show direction (1/2 - 2/4)         # same  (exact zero proportion; records stay intact)
+direction (1/2 - 2/4)         # same  (exact zero proportion; records stay intact)
 ```
 
 ---
@@ -209,25 +209,25 @@ Because `dx` becomes a declared paired-number symbol (separate from measurement 
 define f(x) = x * x
 
 # 1. Actual 1-step jump from 4 to 5
-show f(5) - f(4)                   # +9
+f(5) - f(4)                   # +9
 
 # 2. Full polynomial expansion with ordinary grain `1h` (zero truncation)
-show f(4 + 1h)                     # 16 + 8h + 1h^2
+f(4 + 1h)                     # 16 + 8h + 1h^2
 
 # 3. Exact derivative via 2-slot paired number (`dx^2 = 0`)
 define dx as dx^2 = 0
 let d = f(4 + dx)
-show d                             # 16 + 8*dx
-show base of d                     # 16/1  (value at 4)
-show dx of d                       # 8/1   (exact slope at 4)
+d                             # 16 + 8*dx
+base of d                     # 16/1  (value at 4)
+dx of d                       # 8/1   (exact slope at 4)
 
 # Works identically on rational formulas and quotients
 define q(x) = (1/2) * x * x + (1/3) * x + 1/7
-show simplify q(4 + 1h)            # 199/21 + 13h/3 + 1h^2/2
-show q(4 + dx)                     # 199/21 + 13/3*dx
+simplify q(4 + 1h)            # 199/21 + 13h/3 + 1h^2/2
+q(4 + dx)                     # 199/21 + 13/3*dx
 
 define inv(x) = 1 / x
-show inv(2 + dx)                   # 1/2 - 1/4*dx  (exact slope -1/x^2 at x = 2)
+inv(2 + dx)                   # 1/2 - 1/4*dx  (exact slope -1/x^2 at x = 2)
 ```
 
 ---
@@ -247,13 +247,13 @@ check (3 + 2 * t) * (3 - 2 * t) == 1 + 0 * t
 
 define i as i^2 = -1               # exact complex arithmetic
 let z = (3 + 2 * i) * (1 - 4 * i)
-show z                             # 11 - 10*i
-show base of z                     # 11/1
-show i of z                        # -10/1
+z                                  # 11 - 10*i
+base of z                          # 11/1
+i of z                             # -10/1
 
 define k as k^2 = 3/4              # exact rational square
-show k * k                         # 3/4 + 0*k
-show 1 / (1/2 + k)                 # -1 + 2*k
+k * k                              # 3/4 + 0*k
+1 / (1/2 + k)                      # -1 + 2*k
 ```
 
 ---
@@ -267,29 +267,28 @@ show 1 / (1/2 + k)                 # -1 + 2*k
 
 ```ptg
 let xs = 0 to 4                    # [0, 1, 2, 3, 4]
-show xs[0]                         # 0
-show count of xs                   # 5
-show sum of xs                     # 10
+xs[0]                              # 0
+count of xs                        # 5
+sum of xs                          # 10
 
-show [1px, 2px] + [3px, 4px]                          # [4px, 6px]
-show map [1, 2, 3] with x -> x * x                    # [1, 4, 9]
-show zip [1px, 2px], [3px, 4px] with (a, b) -> a + b  # [4px, 6px]
-show repeat 5 times from 0mm with x -> x + 10mm       # 50mm
-show if 3a < 4a then 1 else 0                         # 1
+[1px, 2px] + [3px, 4px]                          # [4px, 6px]
+map [1, 2, 3] with x -> x * x                    # [1, 4, 9]
+zip [1px, 2px], [3px, 4px] with (a, b) -> a + b  # [4px, 6px]
+repeat 5 times from 0mm with x -> x + 10mm       # 50mm
+if 3a < 4a then 1 else 0                         # 1
 ```
 
 When multiplying rational polynomials repeatedly inside `repeat`, call `simplify` inside the loop to keep both term counts and denominators compact:
 ```ptg
 let p = 1/2 + 1x/3 + 1x^2/5
-let pow5 = repeat 5 times from 1/1 with v -> simplify (v * p)
-show pow5
+repeat 5 times from 1/1 with v -> simplify (v * p)
 ```
 
 ---
 
 ## 8. Writing Proofs & Custom Spaces
 
-So far you have been running concrete calculations (`let`, `show`, `check`). Pythagoras also includes a step-by-step **proof checker** that verifies finite logical derivations inside named **spaces**.
+So far you have been running concrete calculations. Pythagoras also includes a step-by-step **proof checker** that verifies finite logical derivations inside named **spaces**.
 
 ### Your first proof (4 lines)
 Every proof names its goal after `prove (...)`, names the space it works in (`in "..."`), lists numbered steps with a `by ...` reason, and ends with `Conclusion: from <line>` pointing to the line that proved the goal:
@@ -391,7 +390,6 @@ prove ((flip_A then flip_B) != (flip_B then flip_A))
 
 ## 9. Common Gotchas
 
-- **`show` in files vs. `ptg>`:** In `.ptg` files, write `show` to print a value with `ptg run`. In `ptg>`, just type the expression directly (`3a + 4a`).
 - **Stray `a` vs. `1a`:** Standalone words are variables, so write `110 / 1a`, not `110 / a`.
 - **Glued `2i` / `2k` vs. `2 * i` / `(2 * k)`:** Declared paired-number symbols stay separate from grains — write `1 / (2 * k)`, not `1 / 2k`, and don't reuse a declared symbol like `dx` as a grain (`1dx`) in the same file.
 - **`1/3 + 2/4` stays uncombined:** Use `combine (...)` for a least common denominator (`10/12`), `simplify (...)` for lowest terms (`5/6`), or `check same_proportion(...)` to compare without altering records.

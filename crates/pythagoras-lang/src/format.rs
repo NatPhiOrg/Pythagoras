@@ -49,7 +49,7 @@ fn render_program(
             break;
         };
         match stmt {
-            Stmt::Let { .. } | Stmt::Show { .. } | Stmt::Check { .. } => {
+            Stmt::Let { .. } | Stmt::Show { .. } | Stmt::Expr { .. } | Stmt::Check { .. } => {
                 // Group consecutive statements of the same kind (`let` with `let`,
                 // `show` with `show`, `check` with `check`) so each section stays
                 // separated by blank lines and aligns tightly to its own width.
@@ -147,6 +147,7 @@ fn render_arith_group(stmts: &[Stmt], notes: &[StmtNote], expanded: bool) -> Str
         let line = match stmt {
             Stmt::Let { name, expr, .. } => format!("let {name} = {}", fmt_arith(expr)),
             Stmt::Show { expr, .. } => format!("show {}", fmt_arith(expr)),
+            Stmt::Expr { expr, .. } => fmt_arith(expr),
             Stmt::Check { check, .. } => format!("check {}", fmt_cond(check)),
             _ => String::new(),
         };
