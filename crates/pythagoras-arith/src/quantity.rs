@@ -62,6 +62,10 @@ impl Amount {
         }
     }
 
+    pub(crate) fn from_terms(terms: BTreeMap<Unit, Count>) -> Self {
+        Self { terms }
+    }
+
     /// Construct a single-unit amount (for example `Amount::of(12u64, px2)` or `Amount::of(0u64, px)`).
     pub fn of(count: impl Into<Count>, unit: Unit) -> Self {
         let mut terms = BTreeMap::new();
@@ -160,53 +164,6 @@ impl Amount {
         } else {
             Ok(out)
         }
-    }
-
-    fn pair_bounded(&self, other: &Self) -> ArithResult<Self> {
-        use crate::measure::MAX_RATIO_TERMS;
-        use crate::number::check_pow_term_ops;
-        check_pow_term_ops(self.terms.len(), other.terms.len())?;
-        let mut out = Self::empty();
-        for (u1, c1) in &self.terms {
-            for (u2, c2) in &other.terms {
-                let unit = u1.pair(u2)?;
-                let prod = c1.mul(c2);
-                if let Some(existing) = out.terms.get_mut(&unit) {
-                    *existing = existing.add(&prod);
-                } else {
-                    if out.terms.len() >= MAX_RATIO_TERMS {
-                        return Err(ArithError::new(
-                            ArithErrorCategory::InvalidInput,
-                            format!(
-                                "Exponentiation exceeded the limit of {MAX_RATIO_TERMS} distinct terms."
-                            ),
-                        ));
-                    }
-                    out.terms.insert(unit, prod);
-                }
-            }
-        }
-        if out.terms.is_empty() {
-            Ok(Self::zero())
-        } else {
-            Ok(out)
-        }
-    }
-
-    fn max_bits(&self) -> usize {
-        self.terms.values().map(Count::bit_len).max().unwrap_or(0)
-    }
-
-    /// Exact positive whole-number exponentiation (`self^exp`, `exp >= 1`) by repeated squaring.
-    ///
-    /// Preserves all grains and recorded zeros (`p^1 == p`, `p^2 == p * p`).
-    /// Rejects `exp == 0` and enforces bit-length and term-count safety limits.
-    pub fn pow(&self, exp: u32) -> ArithResult<Self> {
-        use crate::number::{check_pow_initial_bits, pow_by_squaring};
-        if exp > 1 {
-            check_pow_initial_bits(self.max_bits(), exp)?;
-        }
-        pow_by_squaring(self, exp, true, 0, Self::max_bits, Self::pair_bounded)
     }
 
     /// Apply a signed [`Difference`] to this [`Amount`], failing cleanly if any
@@ -411,58 +368,27 @@ impl Difference {
         }
     }
 
-    fn pair_bounded(&self, other: &Self) -> ArithResult<Self> {
-        use crate::measure::MAX_RATIO_TERMS;
-        use crate::number::check_pow_term_ops;
-        check_pow_term_ops(self.terms.len(), other.terms.len())?;
-        let mut out = Self::empty();
-        for (u1, c1) in &self.terms {
-            for (u2, c2) in &other.terms {
-                let unit = u1.pair(u2)?;
-                let prod = c1.mul(c2);
-                if let Some(existing) = out.terms.get_mut(&unit) {
-                    *existing = existing.add(&prod);
-                } else {
-                    if out.terms.len() >= MAX_RATIO_TERMS {
-                        return Err(ArithError::new(
-                            ArithErrorCategory::InvalidInput,
-                            format!(
-                                "Exponentiation exceeded the limit of {MAX_RATIO_TERMS} distinct terms."
-                            ),
-                        ));
-                    }
-                    out.terms.insert(unit, prod);
-                }
-            }
-        }
-        if out.terms.is_empty() {
-            Ok(Self::zero())
-        } else {
-            Ok(out)
-        }
+    pub(crate) fn from_terms(terms: BTreeMap<Unit, SignedCount>) -> Self {
+        Self { terms }
     }
+}
 
-    fn max_bits(&self) -> usize {
-        self.terms
-            .values()
-            .map(SignedCount::bit_len)
-            .max()
-            .unwrap_or(0)
+pub(crate) fn require_positive_single_grain<'a>(
+    amount: &'a Amount,
+    label: &str,
+) -> ArithResult<(&'a Unit, &'a Count)> {
+    if amount.is_zero() {
+        return Err(ArithError::new(
+            ArithErrorCategory::DivisionByZero,
+            format!("{label} cannot be zero."),
+        ));
     }
-
-    /// Exact positive whole-number exponentiation (`self^exp`, `exp >= 1`) by repeated squaring.
-    ///
-    /// Preserves signs, grains, and recorded zeros (`(-2)^2 == +4`, `(-2)^3 == -8`, `d^1 == d`).
-    /// Rejects `exp == 0` and enforces bit-length and term-count safety limits.
-    pub fn pow(&self, exp: u32) -> ArithResult<Self> {
-        use crate::number::{check_pow_initial_bits, pow_by_squaring};
-        if exp > 1 {
-            if let Some((_, c)) = self.single_term() {
-                check_pow_initial_bits(c.bit_len(), exp)?;
-            }
-        }
-        pow_by_squaring(self, exp, false, 0, Self::max_bits, Self::pair_bounded)
-    }
+    amount.single_term().ok_or_else(|| {
+        ArithError::new(
+            ArithErrorCategory::InvalidInput,
+            format!("{label} ({amount}) must be a single-grain amount."),
+        )
+    })
 }
 
 impl From<&Amount> for Difference {

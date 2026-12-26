@@ -15,8 +15,8 @@ use core::fmt;
 
 use crate::error::{ArithError, ArithErrorCategory, ArithResult};
 use crate::grain::validate_grain_name;
-use crate::measure::{Denominator, Ratio};
 use crate::number::SignedCount;
+use crate::ratio::{Denominator, Ratio};
 
 /// An exact algebraic extension element `base + coeff * symbol` obeying
 /// `symbol^2 = square_law`, with canonically reduced dimensionless [`Ratio`] components
@@ -193,25 +193,6 @@ impl AlgebraicExt {
         let conj = other.with_components(other.base.clone(), other.coeff.negate());
         let top = self.mul(&conj)?;
         Ok(self.with_components(top.base.divide(&det)?, top.coeff.divide(&det)?))
-    }
-
-    fn max_bits(&self) -> usize {
-        self.base.max_bits().max(self.coeff.max_bits())
-    }
-
-    /// Exact positive whole-number exponentiation (`self^exp`, `exp >= 1`) by repeated squaring.
-    ///
-    /// Rejects `exp == 0` and enforces `MAX_POW_BITS`.
-    pub fn pow(&self, exp: u32) -> ArithResult<Self> {
-        use crate::number::pow_by_squaring;
-        pow_by_squaring(
-            self,
-            exp,
-            false,
-            self.square_law.max_bits(),
-            Self::max_bits,
-            Self::mul,
-        )
     }
 }
 

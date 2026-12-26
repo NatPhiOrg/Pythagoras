@@ -10,126 +10,6 @@ use core::fmt;
 
 use crate::error::{ArithError, ArithErrorCategory, ArithResult};
 
-/// Maximum bit length allowed for any integer count produced by exponentiation (`^`),
-/// preventing runaway allocations (such as `2^1000000000`) while keeping exact results
-/// up to ~19,700 decimal digits.
-pub const MAX_POW_BITS: usize = 65_536;
-
-/// Maximum pairwise term multiplications allowed in a single exponentiation (`^`) step,
-/// preventing quadratic blowup on dense multi-grain sums such as `(1a + 1b + 1c + 1d)^100`.
-pub(crate) const MAX_POW_TERM_OPS: usize = 2_000_000;
-
-pub(crate) fn check_pow_term_ops(lhs_terms: usize, rhs_terms: usize) -> ArithResult<()> {
-    if lhs_terms.saturating_mul(rhs_terms) > MAX_POW_TERM_OPS {
-        return Err(ArithError::new(
-            ArithErrorCategory::InvalidInput,
-            format!(
-                "Exponentiation exceeded the safety limit of {MAX_POW_TERM_OPS} term multiplications in one step."
-            ),
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn pow_zero_error() -> ArithError {
-    ArithError::new(
-        ArithErrorCategory::InvalidInput,
-        "Exponent must be at least 1 (raising to the 0th power is not permitted).",
-    )
-}
-
-fn pow_bits_error() -> ArithError {
-    ArithError::new(
-        ArithErrorCategory::InvalidInput,
-        format!("Exponentiation exceeded the safety limit of {MAX_POW_BITS} bits per integer."),
-    )
-}
-
-pub(crate) fn check_pow_initial_bits(max_bits: usize, exp: u32) -> ArithResult<()> {
-    if max_bits >= 2 {
-        // Any integer with bit length `b >= 2` is at least `2^(b - 1)`, so raising it
-        // to `exp` produces at least `(b - 1) * exp + 1` bits (exact for `2^65535` = 65,536).
-        let lower_bound = max_bits
-            .saturating_sub(1)
-            .saturating_mul(usize::try_from(exp).unwrap_or(usize::MAX))
-            .saturating_add(1);
-        if lower_bound > MAX_POW_BITS {
-            return Err(pow_bits_error());
-        }
-    }
-    Ok(())
-}
-
-/// Shared exact positive whole-number exponentiation (`exp >= 1`) by repeated squaring.
-///
-/// - Rejects `exp == 0`.
-/// - Returns `initial.clone()` untouched when `exp == 1` (preserving stored equality `p^1 == p`).
-/// - Enforces `max_bits(out) <= MAX_POW_BITS` on every newly computed product after accumulation
-///   and reduction, with an early pre-multiply guard to stop certain runaway allocations before
-///   they happen.
-pub(crate) fn pow_by_squaring<T: Clone>(
-    initial: &T,
-    exp: u32,
-    strict_pre_lower_bound: bool,
-    extra_law_bits: usize,
-    max_bits: impl Fn(&T) -> usize,
-    mut mul: impl FnMut(&T, &T) -> ArithResult<T>,
-) -> ArithResult<T> {
-    if exp == 0 {
-        return Err(pow_zero_error());
-    }
-    if exp == 1 {
-        return Ok(initial.clone());
-    }
-    let work_cap = MAX_POW_BITS.saturating_mul(2);
-    let check_pre = |a: &T, b: &T| -> ArithResult<()> {
-        let ab = max_bits(a);
-        let bb = max_bits(b);
-        if strict_pre_lower_bound && ab >= 2 && bb >= 2 {
-            // For non-negative terms (no cancellation), a product of `ab`-bit and `bb`-bit
-            // integers has at least `ab + bb - 1` bits.
-            if ab.saturating_add(bb).saturating_sub(1) > MAX_POW_BITS {
-                return Err(pow_bits_error());
-            }
-        }
-        if ab.saturating_add(bb).saturating_add(extra_law_bits) > work_cap {
-            return Err(pow_bits_error());
-        }
-        Ok(())
-    };
-    let check_post = |val: &T| -> ArithResult<()> {
-        if max_bits(val) > MAX_POW_BITS {
-            return Err(pow_bits_error());
-        }
-        Ok(())
-    };
-
-    let mut base = initial.clone();
-    let mut acc: Option<T> = None;
-    let mut e = exp;
-    while e > 0 {
-        if e & 1 == 1 {
-            acc = Some(match acc {
-                None => base.clone(),
-                Some(prev) => {
-                    check_pre(&prev, &base)?;
-                    let prod = mul(&prev, &base)?;
-                    check_post(&prod)?;
-                    prod
-                }
-            });
-        }
-        e = e.wrapping_shr(1);
-        if e > 0 {
-            check_pre(&base, &base)?;
-            let sq = mul(&base, &base)?;
-            check_post(&sq)?;
-            base = sq;
-        }
-    }
-    Ok(acc.unwrap_or_else(|| initial.clone()))
-}
-
 #[inline]
 fn low_u64(x: u128) -> u64 {
     let [b0, b1, b2, b3, b4, b5, b6, b7, ..] = x.to_le_bytes();
@@ -732,4 +612,14 @@ impl fmt::Display for SignedCount {
             write!(f, "{}", self.magnitude)
         }
     }
+}
+
+/// Finite bounded repetition: apply `step_fn` to `initial` exactly `times` times.
+pub fn repeat<T>(times: &Count, initial: T, mut step_fn: impl FnMut(T) -> T) -> T {
+    let mut state = initial;
+    let mut remaining = times.clone();
+    while remaining.decrement_in_place() {
+        state = step_fn(state);
+    }
+    state
 }
