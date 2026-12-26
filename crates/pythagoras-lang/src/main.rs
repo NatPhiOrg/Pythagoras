@@ -144,6 +144,9 @@ fn print_help(topic: Option<&str>) {
                 "  110a + 110/1a                    # standalone `a` is a variable; grain is `1a`"
             );
             println!("  3px * 4px                        # 12px^2  (units multiply, never drop)");
+            println!(
+                "  (3px)^2                          # 9px^2   (wrap base; `3px^2` raises only `px`)"
+            );
             println!("  0px + 0tick                      # recorded zeros keep their units");
             println!("  100 - 30 - 20                    # +50 (Difference, direction: up)");
             println!("  4a - 5a                          # -1a (Difference, direction: down)");
@@ -162,6 +165,9 @@ fn print_help(topic: Option<&str>) {
             println!("Unreduced Ratios & Scale-Invariance:");
             println!(
                 "  let r = 1/3 + 2/4                # 1/3 + 2/4 (no silent scaling up or down)"
+            );
+            println!(
+                "  r^2                              # repeated squaring keeps stored denominators"
             );
             println!(
                 "  combine r                        # 10/12  (align onto least common denominator)"

@@ -856,13 +856,18 @@ fn arith_prec(expr: &ArithExpr) -> u8 {
         | ArithExpr::Simplify { .. }
         | ArithExpr::Direction { .. }
         | ArithExpr::PropOf { .. } => 4,
+        ArithExpr::Pow { .. } => 5,
         ArithExpr::Int { .. }
         | ArithExpr::Grained { .. }
         | ArithExpr::Var { .. }
         | ArithExpr::Call { .. }
         | ArithExpr::List { .. }
-        | ArithExpr::Index { .. } => 5,
+        | ArithExpr::Index { .. } => 6,
     }
+}
+
+pub(crate) fn fmt_arith_expr(expr: &ArithExpr) -> String {
+    fmt_arith(expr)
 }
 
 fn fmt_child(expr: &ArithExpr, min_prec: u8) -> String {
@@ -893,6 +898,14 @@ fn fmt_arith(expr: &ArithExpr) -> String {
         }
         ArithExpr::Div { left, right, .. } => {
             format!("{} / {}", fmt_child(left, 3), fmt_child(right, 4))
+        }
+        ArithExpr::Pow { base, exp, .. } => {
+            let left = if matches!(base.as_ref(), ArithExpr::Grained { .. }) {
+                format!("({})", fmt_arith(base))
+            } else {
+                fmt_child(base, 6)
+            };
+            format!("{left}^{}", fmt_child(exp, 5))
         }
         ArithExpr::Measure { total, step, .. } => {
             format!("measure {} by {}", fmt_arith(total), fmt_arith(step))
@@ -938,7 +951,7 @@ fn fmt_arith(expr: &ArithExpr) -> String {
             format!("[{}]", rendered.join(", "))
         }
         ArithExpr::Index { target, index, .. } => {
-            format!("{}[{}]", fmt_child(target, 5), fmt_arith(index))
+            format!("{}[{}]", fmt_child(target, 6), fmt_arith(index))
         }
         ArithExpr::Range { start, end, .. } => {
             format!("{} to {}", fmt_child(start, 2), fmt_child(end, 2))

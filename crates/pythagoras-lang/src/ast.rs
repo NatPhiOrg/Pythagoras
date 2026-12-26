@@ -198,6 +198,15 @@ pub enum ArithExpr {
         /// Denominator operand.
         right: Box<ArithExpr>,
     },
+    /// Exact positive whole-number exponentiation (`2^10`, `(3px)^2`, `(1/2 + 1x/3)^5`).
+    Pow {
+        /// 1-based source line.
+        line: usize,
+        /// Base expression.
+        base: Box<ArithExpr>,
+        /// Positive bare whole-number exponent (`>= 1`).
+        exp: Box<ArithExpr>,
+    },
     /// Exact Euclidean measurement (`measure 47mm by 10mm`).
     Measure {
         /// 1-based source line.

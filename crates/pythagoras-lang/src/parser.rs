@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use pythagoras_core::Notation;
 
 use crate::ast::{
-    ArithExpr, ConclusionItem, CondExpr, GrainDecl, NumberedStep, Program, ProofClaim, ProofDecl,
-    ProofReason, SpaceClaim, SpaceDecl, SpaceExpr, SpaceItem, StepRef, Stmt,
+    format_unit_factors, ArithExpr, ConclusionItem, CondExpr, GrainDecl, NumberedStep, Program,
+    ProofClaim, ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceExpr, SpaceItem, StepRef, Stmt,
 };
 use crate::error::{LangError, LangResult};
+use crate::format::fmt_arith_expr;
 use crate::lexer::{lex, Token, TokenKind};
 
 /// Maximum expression tree depth (both nesting and long flat operator chains)
@@ -917,19 +918,22 @@ impl Parser {
         Ok(expr)
     }
 
-    fn parse_arith_unary(&mut self) -> LangResult<ArithExpr> {
-        let has_prefix = matches!(self.peek().kind, TokenKind::Plus | TokenKind::Minus)
+    fn at_arith_unary_prefix(&self) -> bool {
+        matches!(self.peek().kind, TokenKind::Plus | TokenKind::Minus)
             || self.at_word("combine")
             || self.at_word("simplify")
             || self.at_word("direction")
             || matches!(
                 (&self.peek().kind, &self.peek_at(1).kind),
                 (TokenKind::Word(_), TokenKind::Word(of_kw)) if of_kw == "of"
-            );
-        if has_prefix {
+            )
+    }
+
+    fn parse_arith_unary(&mut self) -> LangResult<ArithExpr> {
+        if self.at_arith_unary_prefix() {
             return self.parse_arith_unary_prefixed();
         }
-        self.parse_arith_postfix()
+        self.parse_arith_pow()
     }
 
     fn parse_arith_unary_prefixed(&mut self) -> LangResult<ArithExpr> {
@@ -974,7 +978,7 @@ impl Parser {
             self.check_expr_depth(line, prefixes.len())?;
         }
 
-        let mut expr = self.parse_arith_postfix()?;
+        let mut expr = self.parse_arith_pow()?;
         let mut height = arith_expr_height(&expr);
         for prefix in prefixes.into_iter().rev() {
             height = height.saturating_add(1);
@@ -1013,6 +1017,107 @@ impl Parser {
                     prop,
                     inner: Box::new(expr),
                 },
+            };
+        }
+        Ok(expr)
+    }
+
+    fn parse_arith_pow(&mut self) -> LangResult<ArithExpr> {
+        let base_was_parenthesized = matches!(self.peek().kind, TokenKind::LParen);
+        let base = self.parse_arith_postfix()?;
+        if matches!(&self.peek().kind, TokenKind::SymOp(op) if op == "^") {
+            return self.parse_arith_pow_tail(base, base_was_parenthesized);
+        }
+        Ok(base)
+    }
+
+    fn parse_arith_pow_tail(
+        &mut self,
+        first_base: ArithExpr,
+        first_was_parenthesized: bool,
+    ) -> LangResult<ArithExpr> {
+        let mut chain: Vec<(usize, ArithExpr)> = Vec::new();
+        let mut current_base = first_base;
+        let mut current_was_parenthesized = first_was_parenthesized;
+
+        loop {
+            let line = self.line();
+            self.advance(); // consume '^'
+
+            if !current_was_parenthesized {
+                if let ArithExpr::Grained {
+                    digits, factors, ..
+                } = &current_base
+                {
+                    let base_str = format!("{digits}{}", format_unit_factors(factors));
+                    let exp_expr = self.parse_arith_unary()?;
+                    let raw_exp = fmt_arith_expr(&exp_expr);
+                    let exp_hint = if matches!(
+                        exp_expr,
+                        ArithExpr::Int { .. }
+                            | ArithExpr::Grained { .. }
+                            | ArithExpr::Var { .. }
+                            | ArithExpr::Call { .. }
+                            | ArithExpr::Index { .. }
+                    ) {
+                        raw_exp
+                    } else {
+                        format!("({raw_exp})")
+                    };
+                    let is_plain_single =
+                        factors.len() == 1 && matches!(factors.first(), Some((_, 1)));
+                    if is_plain_single
+                        && matches!(&exp_expr, ArithExpr::Int { digits: d, .. } if d.chars().any(|c| c != '0'))
+                    {
+                        let unit_name = factors.first().map_or("", |(n, _)| n.as_str());
+                        return Err(LangError::at(
+                            line,
+                            format!(
+                                "Ambiguous power on grained quantity `{base_str} ^ {exp_hint}`: write `{base_str}^{exp_hint}` to raise only the unit (`{unit_name}`) to the power `{exp_hint}`, or `({base_str})^{exp_hint}` to raise the entire quantity (`{base_str}`) to the power `{exp_hint}`."
+                            ),
+                        ));
+                    }
+                    return Err(LangError::at(
+                        line,
+                        format!(
+                            "Ambiguous power on grained quantity `{base_str} ^ {exp_hint}`: wrap the quantity in parentheses like `({base_str})^{exp_hint}` to raise the entire quantity to the power `{exp_hint}`."
+                        ),
+                    ));
+                }
+            }
+
+            chain.push((line, current_base));
+            self.check_expr_depth(line, chain.len())?;
+
+            if self.at_arith_unary_prefix() {
+                let final_exp = self.parse_arith_unary()?;
+                return self.fold_pow_chain(chain, final_exp);
+            }
+
+            let next_was_parenthesized = matches!(self.peek().kind, TokenKind::LParen);
+            let next_base = self.parse_arith_postfix()?;
+            if matches!(&self.peek().kind, TokenKind::SymOp(op) if op == "^") {
+                current_base = next_base;
+                current_was_parenthesized = next_was_parenthesized;
+            } else {
+                return self.fold_pow_chain(chain, next_base);
+            }
+        }
+    }
+
+    fn fold_pow_chain(
+        &self,
+        chain: Vec<(usize, ArithExpr)>,
+        mut expr: ArithExpr,
+    ) -> LangResult<ArithExpr> {
+        let mut height = arith_expr_height(&expr);
+        for (line, base) in chain.into_iter().rev() {
+            height = height.max(arith_expr_height(&base)).saturating_add(1);
+            self.check_ast_height(line, height)?;
+            expr = ArithExpr::Pow {
+                line,
+                base: Box::new(base),
+                exp: Box::new(expr),
             };
         }
         Ok(expr)
@@ -1988,6 +2093,11 @@ fn arith_expr_height(root: &ArithExpr) -> usize {
             | ArithExpr::Sub { left, right, .. }
             | ArithExpr::Mul { left, right, .. }
             | ArithExpr::Div { left, right, .. }
+            | ArithExpr::Pow {
+                base: left,
+                exp: right,
+                ..
+            }
             | ArithExpr::Measure {
                 total: left,
                 step: right,

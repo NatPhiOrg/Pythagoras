@@ -17,5 +17,5 @@ pub use error::{ArithError, ArithErrorCategory, ArithResult};
 pub use extension::AlgebraicExt;
 pub use grain::{GrainTable, Unit};
 pub use measure::{measure, repeat, Denominator, Measurement, Ratio, MAX_RATIO_TERMS};
-pub use number::{Count, SignedCount};
+pub use number::{Count, SignedCount, MAX_POW_BITS};
 pub use quantity::{Amount, Difference, Direction};

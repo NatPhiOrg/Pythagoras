@@ -10,6 +10,61 @@ use core::fmt;
 
 use crate::error::{ArithError, ArithErrorCategory, ArithResult};
 
+/// Maximum bit length allowed for any integer count produced by exponentiation (`^`),
+/// preventing runaway allocations (such as `2^1000000000`) while keeping exact results
+/// up to ~19,700 decimal digits.
+pub const MAX_POW_BITS: usize = 65_536;
+
+/// Maximum pairwise term multiplications allowed in a single exponentiation (`^`) step,
+/// preventing quadratic blowup on dense multi-grain sums such as `(1a + 1b + 1c + 1d)^100`.
+pub(crate) const MAX_POW_TERM_OPS: usize = 2_000_000;
+
+pub(crate) fn check_pow_term_ops(lhs_terms: usize, rhs_terms: usize) -> ArithResult<()> {
+    if lhs_terms.saturating_mul(rhs_terms) > MAX_POW_TERM_OPS {
+        return Err(ArithError::new(
+            ArithErrorCategory::InvalidInput,
+            format!(
+                "Exponentiation exceeded the safety limit of {MAX_POW_TERM_OPS} term multiplications in one step."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn pow_zero_error() -> ArithError {
+    ArithError::new(
+        ArithErrorCategory::InvalidInput,
+        "Exponent must be at least 1 (raising to the 0th power is not permitted).",
+    )
+}
+
+pub(crate) fn check_pow_bit_budget(lhs_bits: usize, rhs_bits: usize) -> ArithResult<()> {
+    if lhs_bits.saturating_add(rhs_bits) > MAX_POW_BITS {
+        return Err(ArithError::new(
+            ArithErrorCategory::InvalidInput,
+            format!("Exponentiation exceeded the safety limit of {MAX_POW_BITS} bits per integer."),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_pow_initial_bits(max_bits: usize, exp: u32) -> ArithResult<()> {
+    if max_bits >= 2 {
+        let lower_bound = max_bits
+            .saturating_sub(1)
+            .saturating_mul(usize::try_from(exp).unwrap_or(usize::MAX));
+        if lower_bound > MAX_POW_BITS {
+            return Err(ArithError::new(
+                ArithErrorCategory::InvalidInput,
+                format!(
+                    "Exponentiation would exceed the safety limit of {MAX_POW_BITS} bits per integer."
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[inline]
 fn low_u64(x: u128) -> u64 {
     let [b0, b1, b2, b3, b4, b5, b6, b7, ..] = x.to_le_bytes();
@@ -141,7 +196,17 @@ impl Count {
         }
     }
 
-    fn bit_len(&self) -> usize {
+    /// Convert to `u32` directly in O(1) when this count fits in 32 bits.
+    pub fn to_u32(&self) -> Option<u32> {
+        match self.limbs.as_slice() {
+            [] => Some(0),
+            [n] => u32::try_from(*n).ok(),
+            _ => None,
+        }
+    }
+
+    /// Number of significant binary bits in this count (`0` for `0`, `1` for `1`, `2` for `2` or `3`, …).
+    pub fn bit_len(&self) -> usize {
         let Some(&top) = self.limbs.last() else {
             return 0;
         };
@@ -274,6 +339,12 @@ impl Count {
 
     /// Total binary long division when the caller has already established `divisor > 0`.
     pub(crate) fn div_rem_nonzero(&self, divisor: &Self) -> (Self, Self) {
+        if divisor.is_one() {
+            return (self.clone(), Self::zero());
+        }
+        if self < divisor {
+            return (Self::zero(), self.clone());
+        }
         let mut q = vec![0u64; self.limbs.len()];
         let mut rem = Self::zero();
         for bit in (0..self.bit_len()).rev() {
@@ -310,9 +381,15 @@ impl Count {
 
     /// Exact greatest common divisor computed by Euclid's algorithm.
     pub fn gcd(a: &Self, b: &Self) -> Self {
+        if a.is_one() || b.is_one() {
+            return Self::one();
+        }
         let mut x = a.clone();
         let mut y = b.clone();
         while !y.is_zero() {
+            if y.is_one() {
+                return Self::one();
+            }
             let (_, r) = x.div_rem_nonzero(&y);
             x = y;
             y = r;
@@ -516,6 +593,11 @@ impl SignedCount {
             self.negative != other.negative,
             self.magnitude.mul(&other.magnitude),
         )
+    }
+
+    /// Number of significant binary bits in the magnitude of this signed count.
+    pub fn bit_len(&self) -> usize {
+        self.magnitude.bit_len()
     }
 
     /// Exact Euclidean division by a positive [`Count`] `divisor`:

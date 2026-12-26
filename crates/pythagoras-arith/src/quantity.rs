@@ -162,6 +162,77 @@ impl Amount {
         }
     }
 
+    fn pair_bounded(&self, other: &Self) -> ArithResult<Self> {
+        use crate::measure::MAX_RATIO_TERMS;
+        use crate::number::check_pow_term_ops;
+        check_pow_term_ops(self.terms.len(), other.terms.len())?;
+        let mut out = Self::empty();
+        for (u1, c1) in &self.terms {
+            for (u2, c2) in &other.terms {
+                let unit = u1.pair(u2)?;
+                let prod = c1.mul(c2);
+                if let Some(existing) = out.terms.get_mut(&unit) {
+                    *existing = existing.add(&prod);
+                } else {
+                    if out.terms.len() >= MAX_RATIO_TERMS {
+                        return Err(ArithError::new(
+                            ArithErrorCategory::InvalidInput,
+                            format!(
+                                "Exponentiation exceeded the limit of {MAX_RATIO_TERMS} distinct terms."
+                            ),
+                        ));
+                    }
+                    out.terms.insert(unit, prod);
+                }
+            }
+        }
+        if out.terms.is_empty() {
+            Ok(Self::zero())
+        } else {
+            Ok(out)
+        }
+    }
+
+    fn max_bits(&self) -> usize {
+        self.terms.values().map(Count::bit_len).max().unwrap_or(0)
+    }
+
+    /// Exact positive whole-number exponentiation (`self^exp`, `exp >= 1`) by repeated squaring.
+    ///
+    /// Preserves all grains and recorded zeros (`p^1 == p`, `p^2 == p * p`).
+    /// Rejects `exp == 0` and enforces bit-length and term-count safety limits.
+    pub fn pow(&self, exp: u32) -> ArithResult<Self> {
+        use crate::number::{check_pow_bit_budget, check_pow_initial_bits, pow_zero_error};
+        if exp == 0 {
+            return Err(pow_zero_error());
+        }
+        if exp == 1 {
+            return Ok(self.clone());
+        }
+        check_pow_initial_bits(self.max_bits(), exp)?;
+        let mut base = self.clone();
+        let mut acc: Option<Self> = None;
+        let mut e = exp;
+        while e > 0 {
+            if e & 1 == 1 {
+                acc = Some(match acc {
+                    None => base.clone(),
+                    Some(prev) => {
+                        check_pow_bit_budget(prev.max_bits(), base.max_bits())?;
+                        prev.pair_bounded(&base)?
+                    }
+                });
+            }
+            e = e.wrapping_shr(1);
+            if e > 0 {
+                let b = base.max_bits();
+                check_pow_bit_budget(b, b)?;
+                base = base.pair_bounded(&base)?;
+            }
+        }
+        Ok(acc.unwrap_or_else(|| self.clone()))
+    }
+
     /// Apply a signed [`Difference`] to this [`Amount`], failing cleanly if any
     /// grain would drop below zero. Units are preserved even when a grain reaches zero.
     pub fn apply(&self, change: &Difference) -> ArithResult<Self> {
@@ -362,6 +433,83 @@ impl Difference {
         } else {
             Ok(out)
         }
+    }
+
+    fn pair_bounded(&self, other: &Self) -> ArithResult<Self> {
+        use crate::measure::MAX_RATIO_TERMS;
+        use crate::number::check_pow_term_ops;
+        check_pow_term_ops(self.terms.len(), other.terms.len())?;
+        let mut out = Self::empty();
+        for (u1, c1) in &self.terms {
+            for (u2, c2) in &other.terms {
+                let unit = u1.pair(u2)?;
+                let prod = c1.mul(c2);
+                if let Some(existing) = out.terms.get_mut(&unit) {
+                    *existing = existing.add(&prod);
+                } else {
+                    if out.terms.len() >= MAX_RATIO_TERMS {
+                        return Err(ArithError::new(
+                            ArithErrorCategory::InvalidInput,
+                            format!(
+                                "Exponentiation exceeded the limit of {MAX_RATIO_TERMS} distinct terms."
+                            ),
+                        ));
+                    }
+                    out.terms.insert(unit, prod);
+                }
+            }
+        }
+        if out.terms.is_empty() {
+            Ok(Self::zero())
+        } else {
+            Ok(out)
+        }
+    }
+
+    fn max_bits(&self) -> usize {
+        self.terms
+            .values()
+            .map(SignedCount::bit_len)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Exact positive whole-number exponentiation (`self^exp`, `exp >= 1`) by repeated squaring.
+    ///
+    /// Preserves signs, grains, and recorded zeros (`(-2)^2 == +4`, `(-2)^3 == -8`, `d^1 == d`).
+    /// Rejects `exp == 0` and enforces bit-length and term-count safety limits.
+    pub fn pow(&self, exp: u32) -> ArithResult<Self> {
+        use crate::number::{check_pow_bit_budget, check_pow_initial_bits, pow_zero_error};
+        if exp == 0 {
+            return Err(pow_zero_error());
+        }
+        if exp == 1 {
+            return Ok(self.clone());
+        }
+        if let Some((_, c)) = self.single_term() {
+            check_pow_initial_bits(c.bit_len(), exp)?;
+        }
+        let mut base = self.clone();
+        let mut acc: Option<Self> = None;
+        let mut e = exp;
+        while e > 0 {
+            if e & 1 == 1 {
+                acc = Some(match acc {
+                    None => base.clone(),
+                    Some(prev) => {
+                        check_pow_bit_budget(prev.max_bits(), base.max_bits())?;
+                        prev.pair_bounded(&base)?
+                    }
+                });
+            }
+            e = e.wrapping_shr(1);
+            if e > 0 {
+                let b = base.max_bits();
+                check_pow_bit_budget(b, b)?;
+                base = base.pair_bounded(&base)?;
+            }
+        }
+        Ok(acc.unwrap_or_else(|| self.clone()))
     }
 }
 

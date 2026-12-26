@@ -852,6 +852,11 @@ impl Env {
             | ArithExpr::Sub { left, right, .. }
             | ArithExpr::Mul { left, right, .. }
             | ArithExpr::Div { left, right, .. }
+            | ArithExpr::Pow {
+                base: left,
+                exp: right,
+                ..
+            }
             | ArithExpr::Measure {
                 total: left,
                 step: right,
@@ -1336,6 +1341,7 @@ impl Env {
             | ArithExpr::Sub { line, .. }
             | ArithExpr::Mul { line, .. }
             | ArithExpr::Div { line, .. }
+            | ArithExpr::Pow { line, .. }
             | ArithExpr::Measure { line, .. }
             | ArithExpr::Combine { line, .. }
             | ArithExpr::Simplify { line, .. }
@@ -1374,6 +1380,11 @@ impl Env {
             | ArithExpr::Sub { left, right, .. }
             | ArithExpr::Mul { left, right, .. }
             | ArithExpr::Div { left, right, .. }
+            | ArithExpr::Pow {
+                base: left,
+                exp: right,
+                ..
+            }
             | ArithExpr::Apply {
                 change: left,
                 target: right,
@@ -2171,9 +2182,67 @@ fn apply_binary(expr: &ArithExpr, left: Value, right: Value) -> LangResult<Value
         ArithExpr::Sub { line, .. } => apply_sub(*line, left, right),
         ArithExpr::Mul { line, .. } => apply_mul(*line, left, right),
         ArithExpr::Div { line, .. } => apply_div(*line, left, right),
+        ArithExpr::Pow { line, .. } => apply_pow(*line, left, right),
         ArithExpr::Apply { line, .. } => apply_change(*line, left, right),
         ArithExpr::Cancel { line, .. } => apply_cancel(*line, left, right),
         _ => Ok(left),
+    }
+}
+
+fn apply_pow(line: usize, base: Value, exp: Value) -> LangResult<Value> {
+    let Value::Amount(exp_amt) = exp else {
+        return Err(LangError::at(
+            line,
+            format!(
+                "Exponent must be a positive bare whole number (Amount >= 1), but got {} ({exp}).",
+                exp.kind_name()
+            ),
+        ));
+    };
+    let Some(exp_count) = as_bare_count(&exp_amt) else {
+        return Err(LangError::at(
+            line,
+            format!(
+                "Exponent must be a bare whole number (dimensionless repetition count), not ({exp_amt})."
+            ),
+        ));
+    };
+    if exp_count.is_zero() {
+        return Err(LangError::at(
+            line,
+            "Exponent must be at least 1 (raising to the 0th power is not permitted).",
+        ));
+    }
+    let Some(exp_u32) = exp_count.to_u32() else {
+        return Err(LangError::at(
+            line,
+            format!("Exponent ({exp_count}) exceeds the supported exponent limit."),
+        ));
+    };
+    match base {
+        Value::Amount(a) => a
+            .pow(exp_u32)
+            .map(Value::Amount)
+            .map_err(|e| LangError::at(line, e.message)),
+        Value::Difference(d) => d
+            .pow(exp_u32)
+            .map(Value::Difference)
+            .map_err(|e| LangError::at(line, e.message)),
+        Value::Ratio(r) => r
+            .pow(exp_u32)
+            .map(Value::Ratio)
+            .map_err(|e| LangError::at(line, e.message)),
+        Value::Extension(e) => e
+            .pow(exp_u32)
+            .map(Value::Extension)
+            .map_err(|e| LangError::at(line, e.message)),
+        other => Err(LangError::at(
+            line,
+            format!(
+                "Cannot raise {} ({other}) to a power; expected an Amount, Difference, Ratio, or Extension.",
+                other.kind_name()
+            ),
+        )),
     }
 }
 
@@ -3600,6 +3669,11 @@ fn collect_expr_grains(root: &ArithExpr, out: &mut BTreeSet<String>) {
             | ArithExpr::Sub { left, right, .. }
             | ArithExpr::Mul { left, right, .. }
             | ArithExpr::Div { left, right, .. }
+            | ArithExpr::Pow {
+                base: left,
+                exp: right,
+                ..
+            }
             | ArithExpr::Measure {
                 total: left,
                 step: right,

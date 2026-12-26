@@ -130,6 +130,24 @@ steps of m                    # +4
 remainder of m                # 7mm
 ```
 
+### Powers (`^`)
+Use `^` to multiply an `Amount`, `Difference`, `Ratio`, or paired number by itself a **positive bare whole number** of times (`>= 1` — zero powers like `0^0` or `(3px)^0` and grained exponents like `2^(1px)` are intentionally rejected):
+- `^` binds tighter than `*`, `/`, and unary `-`: `-2^2` is `-4`, while `(-2)^2` is `+4`; `2 * 3^2` is `18`; `2^3^2` is `2^(3^2) = 512`.
+- `5a^4` raises only the unit (`a`) to the power `4`; wrap the whole quantity in parentheses — `(5a)^4` — to raise `5a` to the power `4` (`625a^4`).
+- Powers preserve stored ratio records (`p^1 == p`, `p^2 == p * p` without adding fake `/1` denominators).
+
+```ptg
+2^10                          # 1024
+-2^2                          # -4
+(-2)^2                        # +4
+(5a)^4                        # 625a^4
+(4 + 1h)^3                    # 64 + 48h + 12h^2 + 1h^3
+
+let p = 2 + 1/3
+check p^1 == p
+check p^3 == p * p * p
+```
+
 ### Optional unit-conversion table (`grains { ... }`)
 *(In `ptg>`, type `:reset` before running this section in a fresh session.)*
 
@@ -408,4 +426,5 @@ prove ((flip_A then flip_B) != (flip_B then flip_A))
 - **Glued `2i` / `2k` vs. `2 * i` / `(2 * k)`:** Declared paired-number symbols stay separate from grains — write `1 / (2 * k)`, not `1 / 2k`, and don't reuse a declared symbol like `dx` as a grain (`1dx`) in the same file.
 - **`1/3 + 2/4` stays uncombined:** Use `combine (...)` for a least common denominator (`10/12`), `simplify (...)` for lowest terms (`5/6`), or `check same_proportion(...)` to compare without altering records.
 - **`Amount` vs. `Difference` vs. `Ratio` in `check`:** `check +50 == 50` and `check dx of d == 8` intentionally error because they have different kinds (`check +50 == +50` and `check dx of d == 8/1` pass).
+- **`5a^4` vs. `(5a)^4` and `-2^2` vs. `(-2)^2`:** `5a^4` raises only the unit `a`; wrap the whole quantity as `(5a)^4` for `625a^4`. Likewise `-2^2` is `-4` while `(-2)^2` is `+4`. Exponents must be bare whole numbers `>= 1`.
 - **Need a fresh session or stuck at `...>` in `ptg>`?** Type `:reset` to wipe the session clean, `:abort` to cancel an unfinished multi-line block, or `quit` to exit.

@@ -557,6 +557,66 @@ impl Ratio {
         Ok(Self { terms })
     }
 
+    pub(crate) fn max_bits(&self) -> usize {
+        self.terms
+            .iter()
+            .map(|((_, _, den), num)| {
+                let d_bits = match den {
+                    Denominator::Plain => 0,
+                    Denominator::Recorded(d) => d.bit_len(),
+                };
+                num.bit_len().max(d_bits)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Exact positive whole-number exponentiation (`self^exp`, `exp >= 1`) by repeated squaring.
+    ///
+    /// Never introduces synthetic `/1` denominators (`p^1 == p`, `p^2 == p * p`, `p^5 == p^2 * p^3`
+    /// under stored `==`), rejects `exp == 0`, and enforces both `MAX_RATIO_TERMS` and `MAX_POW_BITS`.
+    pub fn pow(&self, exp: u32) -> ArithResult<Self> {
+        use crate::number::{
+            check_pow_bit_budget, check_pow_initial_bits, check_pow_term_ops, pow_zero_error,
+        };
+        if exp == 0 {
+            return Err(pow_zero_error());
+        }
+        if exp == 1 {
+            return Ok(self.clone());
+        }
+        if let Some((_, _, den, num)) = self.single_term() {
+            let d_bits = match den {
+                Denominator::Plain => 0,
+                Denominator::Recorded(d) => d.bit_len(),
+            };
+            check_pow_initial_bits(num.bit_len().max(d_bits), exp)?;
+        }
+        let mut base = self.clone();
+        let mut acc: Option<Self> = None;
+        let mut e = exp;
+        while e > 0 {
+            if e & 1 == 1 {
+                acc = Some(match acc {
+                    None => base.clone(),
+                    Some(prev) => {
+                        check_pow_bit_budget(prev.max_bits(), base.max_bits())?;
+                        check_pow_term_ops(prev.terms.len(), base.terms.len())?;
+                        prev.mul(&base)?
+                    }
+                });
+            }
+            e = e.wrapping_shr(1);
+            if e > 0 {
+                let b = base.max_bits();
+                check_pow_bit_budget(b, b)?;
+                check_pow_term_ops(base.terms.len(), base.terms.len())?;
+                base = base.mul(&base)?;
+            }
+        }
+        Ok(acc.unwrap_or_else(|| self.clone()))
+    }
+
     /// Exact division by a single-term non-zero ratio `(a * d) / (b * c)` across every
     /// term of `self` (never auto-reduces or shifts signs).
     ///

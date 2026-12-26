@@ -2357,6 +2357,133 @@ fn audit_review_validation_repl_reset_freeze_hints_and_cli_summaries() {
 }
 
 #[test]
+fn exponentiation_precedence_stored_equality_limits_and_layer_zero_isolation() {
+    let src = r#"
+        # Precedence and grouping
+        check -2^2 == -4
+        check (-2)^2 == +4
+        check 2 * 3^2 == 18
+        check 2^3^2 == 512
+        check (2^3)^2 == 64
+        check 1 / 2^3 == 1/8
+        check (1/2)^3 == 1/8
+
+        # Unit powers vs. parenthesized quantity powers
+        check 3px^2 == 3px^2
+        check (3px)^2 == 9px^2
+        check 3 * (1px)^2 == 3px^2
+        check (5a)^4 == 625a^4
+
+        # Stored equality on mixed plain + recorded ratios
+        let p = 2 + 1/3
+        check p^1 == p
+        check p^2 == p * p
+        check p^3 == p * p * p
+        check p^5 == p^2 * p^3
+
+        # Multinomial 11th power matches repeated multiplication exactly
+        let poly = 1/2 + 1x/3 + 1x^2/5
+        let pow11 = poly^11
+        let pow11_rep = repeat 10 times from poly with v -> v * poly
+        check pow11 == pow11_rep
+
+        # Works with lists, functions, unary prefix ops, and algebraic extensions
+        let xs = [3, 4]
+        check xs[0]^2 + xs[1]^2 == 25
+        check simplify (1/2 + 1/3)^2 == 25/36
+
+        define f(x) = -x^2 + 5
+        check f(2) == +1
+        check (4 + 1h)^3 == 64 + 48h + 12h^2 + 1h^3
+
+        define i as i^2 = -1
+        check (1 + i)^4 == -4 + 0 * i
+        check base of (1 + i)^4 == -4/1
+
+        define dx as dx^2 = 0
+        check (4 + dx)^3 == 64 + 48 * dx
+    "#;
+    let report = run_source(src).unwrap();
+    assert_eq!(report.checks_passed, 23);
+
+    // Round-trip through both expand and compact preserving every grouping and result.
+    let expanded = expand_source(src).unwrap();
+    assert!(expanded.contains("-2^2"));
+    assert!(expanded.contains("(-2)^2"));
+    assert!(expanded.contains("2^3^2"));
+    assert!(expanded.contains("(2^3)^2"));
+    assert!(expanded.contains("(3px)^2"));
+    assert!(expanded.contains("(5a)^4"));
+    assert_eq!(run_source(&expanded).unwrap().checks_passed, 23);
+    let compacted = compact_source(&expanded).unwrap();
+    assert_eq!(run_source(&compacted).unwrap().checks_passed, 23);
+
+    // Ambiguous unparenthesized grained bases are rejected with dynamic, general wording.
+    let ambig = run_source("show 5a ^ 4\n").unwrap_err().to_string();
+    assert!(ambig.contains("5a^4"), "{ambig}");
+    assert!(ambig.contains("(5a)^4"), "{ambig}");
+    assert!(ambig.contains("`a`"), "{ambig}");
+    assert!(
+        !ambig.contains("square") && !ambig.contains("pixel"),
+        "{ambig}"
+    );
+
+    let ambig_var = run_source("let n = 3\nshow 5a ^ n\n")
+        .unwrap_err()
+        .to_string();
+    assert!(ambig_var.contains("(5a)^n"), "{ambig_var}");
+
+    let ambig_pow = run_source("show 3px^2 ^ 3\n").unwrap_err().to_string();
+    assert!(ambig_pow.contains("(3px^2)^3"), "{ambig_pow}");
+
+    // Zero powers, negative exponents, grained exponents, ratio exponents, list bases,
+    // and runaway powers are all rejected cleanly.
+    for bad in [
+        "show 2^0\n",
+        "show 0^0\n",
+        "show (3px)^0\n",
+        "show (0px)^0\n",
+        "show (1/2)^0\n",
+        "define i as i^2 = -1\nshow i^0\n",
+        "show 2^-3\n",
+        "show 2^(-3)\n",
+        "show 2^(1px)\n",
+        "show 2^(1/2)\n",
+        "show [1, 2]^2\n",
+        "show 2^1000000000\n",
+        "show 2^99999999999999999999\n",
+    ] {
+        assert!(
+            run_source(bad).is_err(),
+            "expected error for invalid power: {bad}"
+        );
+    }
+
+    // Long right-associative chain hits MAX_EXPR_DEPTH cleanly instead of overflowing stack.
+    let deep = format!("show {}\n", vec!["2"; 300].join("^"));
+    assert!(run_source(&deep).is_err());
+
+    // Layer 0 symbolic spaces keep full freedom to declare `^` as any custom operator.
+    let layer0 = r#"
+        space "Custom Power" {
+          kind Thing
+          symbols:
+            a, b : Thing
+          op infix ^ : (Thing, Thing) -> Thing
+          distinct non_comm: (a ^ b) != (b ^ a)
+        }
+
+        prove ((a ^ b) != (b ^ a)) in "Custom Power" {
+          1. (a ^ b) != (b ^ a) by non_comm
+          Conclusion: from 1
+        }
+    "#;
+    let l0_report = run_source(layer0).unwrap();
+    assert_eq!(l0_report.proofs.len(), 1);
+    assert_eq!(l0_report.contradiction_count(), 0);
+}
+
+#[test]
 fn lang_source_contains_zero_float_types() {
     let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in fs::read_dir(&src_dir).unwrap() {

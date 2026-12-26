@@ -1010,6 +1010,128 @@ fn ratio_between_and_divide_enforce_term_limit() {
 }
 
 #[test]
+fn positive_exponentiation_preserves_stored_equality_and_enforces_limits() {
+    // Amount powers (bare, grained, multi-grain, recorded zero).
+    assert_eq!(Amount::bare(2u64).pow(10).unwrap(), Amount::bare(1024u64));
+    let three_px = Amount::grain(3u64, "px").unwrap();
+    assert_eq!(three_px.pow(1).unwrap(), three_px);
+    assert_eq!(three_px.pow(2).unwrap().to_string(), "9px^2");
+    assert_eq!(three_px.pow(3).unwrap().to_string(), "27px^3");
+    let rec_zero = Amount::grain(0u64, "px")
+        .unwrap()
+        .add(&Amount::grain(0u64, "tick").unwrap());
+    assert_eq!(rec_zero.pow(1).unwrap(), rec_zero);
+    assert_eq!(rec_zero.pow(2).unwrap(), rec_zero.pair(&rec_zero).unwrap());
+
+    // Difference powers (signs and units).
+    let neg_two = Difference::of(-2i64, Unit::bare());
+    assert_eq!(neg_two.pow(1).unwrap().to_string(), "-2");
+    assert_eq!(neg_two.pow(2).unwrap().to_string(), "+4");
+    assert_eq!(neg_two.pow(3).unwrap().to_string(), "-8");
+    let neg_px = Difference::grain(-3i64, "px").unwrap();
+    assert_eq!(neg_px.pow(2).unwrap().to_string(), "+9px^2");
+    assert_eq!(neg_px.pow(3).unwrap().to_string(), "-27px^3");
+
+    // Ratio powers: mandatory stored-equality regression checks (plain + recorded terms).
+    let p = Ratio::from_quantity(Amount::bare(2u64)).add(&Ratio::new(1i64, 3i64).unwrap());
+    assert_eq!(p.pow(1).unwrap(), p);
+    let p2 = p.mul(&p).unwrap();
+    let p3 = p2.mul(&p).unwrap();
+    let p5 = p2.mul(&p3).unwrap();
+    assert_eq!(p.pow(2).unwrap(), p2);
+    assert_eq!(p.pow(3).unwrap(), p3);
+    assert_eq!(p.pow(5).unwrap(), p5);
+    assert_eq!(p.pow(1).unwrap().to_string(), "2 + 1/3");
+
+    // Rational polynomial 11th power: exact match with repeated multiplication & 78/23 terms.
+    let poly = Ratio::new(1i64, 2i64)
+        .unwrap()
+        .add(&Ratio::rate(1i64, 3i64, Unit::of("x").unwrap(), Unit::bare()).unwrap())
+        .add(
+            &Ratio::rate(
+                1i64,
+                5i64,
+                Unit::of("x").unwrap().pow(2).unwrap(),
+                Unit::bare(),
+            )
+            .unwrap(),
+        );
+    let poly11 = poly.pow(11).unwrap();
+    let mut manual = poly.clone();
+    for _ in 1..11 {
+        manual = manual.mul(&poly).unwrap();
+    }
+    assert_eq!(poly11, manual);
+    assert_eq!(poly11.terms().len(), 78);
+    assert_eq!(poly11.simplify().0.terms().len(), 23);
+
+    // AlgebraicExt powers (`i`, `t^2 = 2`, `dx^2 = 0`, `h^2 = 3/4`).
+    let i = AlgebraicExt::generator("i", -1i64).unwrap();
+    assert_eq!(i.pow(1).unwrap(), i);
+    assert_eq!(i.pow(2).unwrap().to_string(), "-1 + 0*i");
+    assert_eq!(i.pow(3).unwrap().to_string(), "-i");
+    assert_eq!(i.pow(4).unwrap().to_string(), "1 + 0*i");
+    let dx = AlgebraicExt::new("dx", 0i64, Ratio::from(4i64), Ratio::from(1i64)).unwrap();
+    assert_eq!(dx.pow(3).unwrap().to_string(), "64 + 48*dx");
+
+    // Zero exponent is rejected across every Layer 1 type.
+    assert_eq!(
+        Amount::bare(5u64).pow(0).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+    assert_eq!(
+        Amount::bare(0u64).pow(0).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+    assert_eq!(
+        neg_two.pow(0).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+    assert_eq!(
+        p.pow(0).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+    assert_eq!(
+        i.pow(0).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+
+    // Bit-length safety cap (`MAX_POW_BITS`) rejects runaway powers instantly.
+    assert_eq!(
+        Amount::bare(2u64).pow(1_000_000_000).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+    assert_eq!(
+        neg_two.pow(1_000_000_000).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+    assert_eq!(
+        Ratio::new(1i64, 2i64)
+            .unwrap()
+            .pow(1_000_000_000)
+            .unwrap_err()
+            .category,
+        ArithErrorCategory::InvalidInput
+    );
+    let sqrt2_unit = AlgebraicExt::new("t", 2i64, Ratio::from(3i64), Ratio::from(2i64)).unwrap();
+    assert_eq!(
+        sqrt2_unit.pow(200_000).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+
+    // Term-count cap (`MAX_RATIO_TERMS`) also guards multi-grain Amount/Difference powers.
+    let four_grains = Amount::grain(1u64, "a")
+        .unwrap()
+        .add(&Amount::grain(1u64, "b").unwrap())
+        .add(&Amount::grain(1u64, "c").unwrap())
+        .add(&Amount::grain(1u64, "d").unwrap());
+    assert_eq!(
+        four_grains.pow(100).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+}
+
+#[test]
 fn arith_source_contains_zero_float_types() {
     let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in std::fs::read_dir(&src_dir).unwrap() {
