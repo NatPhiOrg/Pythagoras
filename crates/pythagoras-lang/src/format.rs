@@ -866,10 +866,6 @@ fn arith_prec(expr: &ArithExpr) -> u8 {
     }
 }
 
-pub(crate) fn fmt_arith_expr(expr: &ArithExpr) -> String {
-    fmt_arith(expr)
-}
-
 fn fmt_child(expr: &ArithExpr, min_prec: u8) -> String {
     if arith_prec(expr) < min_prec {
         format!("({})", fmt_arith(expr))

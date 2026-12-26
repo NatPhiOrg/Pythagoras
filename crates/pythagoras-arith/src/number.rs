@@ -38,31 +38,96 @@ pub(crate) fn pow_zero_error() -> ArithError {
     )
 }
 
-pub(crate) fn check_pow_bit_budget(lhs_bits: usize, rhs_bits: usize) -> ArithResult<()> {
-    if lhs_bits.saturating_add(rhs_bits) > MAX_POW_BITS {
-        return Err(ArithError::new(
-            ArithErrorCategory::InvalidInput,
-            format!("Exponentiation exceeded the safety limit of {MAX_POW_BITS} bits per integer."),
-        ));
-    }
-    Ok(())
+fn pow_bits_error() -> ArithError {
+    ArithError::new(
+        ArithErrorCategory::InvalidInput,
+        format!("Exponentiation exceeded the safety limit of {MAX_POW_BITS} bits per integer."),
+    )
 }
 
 pub(crate) fn check_pow_initial_bits(max_bits: usize, exp: u32) -> ArithResult<()> {
     if max_bits >= 2 {
+        // Any integer with bit length `b >= 2` is at least `2^(b - 1)`, so raising it
+        // to `exp` produces at least `(b - 1) * exp + 1` bits (exact for `2^65535` = 65,536).
         let lower_bound = max_bits
             .saturating_sub(1)
-            .saturating_mul(usize::try_from(exp).unwrap_or(usize::MAX));
+            .saturating_mul(usize::try_from(exp).unwrap_or(usize::MAX))
+            .saturating_add(1);
         if lower_bound > MAX_POW_BITS {
-            return Err(ArithError::new(
-                ArithErrorCategory::InvalidInput,
-                format!(
-                    "Exponentiation would exceed the safety limit of {MAX_POW_BITS} bits per integer."
-                ),
-            ));
+            return Err(pow_bits_error());
         }
     }
     Ok(())
+}
+
+/// Shared exact positive whole-number exponentiation (`exp >= 1`) by repeated squaring.
+///
+/// - Rejects `exp == 0`.
+/// - Returns `initial.clone()` untouched when `exp == 1` (preserving stored equality `p^1 == p`).
+/// - Enforces `max_bits(out) <= MAX_POW_BITS` on every newly computed product after accumulation
+///   and reduction, with an early pre-multiply guard to stop certain runaway allocations before
+///   they happen.
+pub(crate) fn pow_by_squaring<T: Clone>(
+    initial: &T,
+    exp: u32,
+    strict_pre_lower_bound: bool,
+    extra_law_bits: usize,
+    max_bits: impl Fn(&T) -> usize,
+    mut mul: impl FnMut(&T, &T) -> ArithResult<T>,
+) -> ArithResult<T> {
+    if exp == 0 {
+        return Err(pow_zero_error());
+    }
+    if exp == 1 {
+        return Ok(initial.clone());
+    }
+    let work_cap = MAX_POW_BITS.saturating_mul(2);
+    let check_pre = |a: &T, b: &T| -> ArithResult<()> {
+        let ab = max_bits(a);
+        let bb = max_bits(b);
+        if strict_pre_lower_bound && ab >= 2 && bb >= 2 {
+            // For non-negative terms (no cancellation), a product of `ab`-bit and `bb`-bit
+            // integers has at least `ab + bb - 1` bits.
+            if ab.saturating_add(bb).saturating_sub(1) > MAX_POW_BITS {
+                return Err(pow_bits_error());
+            }
+        }
+        if ab.saturating_add(bb).saturating_add(extra_law_bits) > work_cap {
+            return Err(pow_bits_error());
+        }
+        Ok(())
+    };
+    let check_post = |val: &T| -> ArithResult<()> {
+        if max_bits(val) > MAX_POW_BITS {
+            return Err(pow_bits_error());
+        }
+        Ok(())
+    };
+
+    let mut base = initial.clone();
+    let mut acc: Option<T> = None;
+    let mut e = exp;
+    while e > 0 {
+        if e & 1 == 1 {
+            acc = Some(match acc {
+                None => base.clone(),
+                Some(prev) => {
+                    check_pre(&prev, &base)?;
+                    let prod = mul(&prev, &base)?;
+                    check_post(&prod)?;
+                    prod
+                }
+            });
+        }
+        e = e.wrapping_shr(1);
+        if e > 0 {
+            check_pre(&base, &base)?;
+            let sq = mul(&base, &base)?;
+            check_post(&sq)?;
+            base = sq;
+        }
+    }
+    Ok(acc.unwrap_or_else(|| initial.clone()))
 }
 
 #[inline]

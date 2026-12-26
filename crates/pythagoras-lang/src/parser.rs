@@ -9,7 +9,6 @@ use crate::ast::{
     ProofClaim, ProofDecl, ProofReason, SpaceClaim, SpaceDecl, SpaceExpr, SpaceItem, StepRef, Stmt,
 };
 use crate::error::{LangError, LangResult};
-use crate::format::fmt_arith_expr;
 use crate::lexer::{lex, Token, TokenKind};
 
 /// Maximum expression tree depth (both nesting and long flat operator chains)
@@ -474,6 +473,7 @@ impl Parser {
             self.expect_stmt_end()?;
             self.skip_newlines();
             self.expect_token(TokenKind::RBrace, "'}' to close function body")?;
+            self.expect_stmt_end()?;
             return Ok(Stmt::DefineFn {
                 line,
                 name,
@@ -653,6 +653,7 @@ impl Parser {
             self.skip_newlines();
         }
         self.expect_token(TokenKind::RBrace, "'}' to close grains block")?;
+        self.expect_stmt_end()?;
         Ok(Stmt::Grains { line, decls })
     }
 
@@ -978,7 +979,20 @@ impl Parser {
             self.check_expr_depth(line, prefixes.len())?;
         }
 
-        let mut expr = self.parse_arith_pow()?;
+        let saved_depth = self.expr_depth;
+        self.expr_depth = saved_depth.saturating_add(prefixes.len());
+        let pow_res = if self.expr_depth > MAX_EXPR_DEPTH {
+            Err(LangError::at(
+                self.line(),
+                format!(
+                    "Expression has too many chained or nested operations (limit: {MAX_EXPR_DEPTH}). Break long expressions into smaller `let` steps."
+                ),
+            ))
+        } else {
+            self.parse_arith_pow()
+        };
+        self.expr_depth = saved_depth;
+        let mut expr = pow_res?;
         let mut height = arith_expr_height(&expr);
         for prefix in prefixes.into_iter().rev() {
             height = height.saturating_add(1);
@@ -1050,39 +1064,42 @@ impl Parser {
                 } = &current_base
                 {
                     let base_str = format!("{digits}{}", format_unit_factors(factors));
-                    let exp_expr = self.parse_arith_unary()?;
-                    let raw_exp = fmt_arith_expr(&exp_expr);
-                    let exp_hint = if matches!(
-                        exp_expr,
-                        ArithExpr::Int { .. }
-                            | ArithExpr::Grained { .. }
-                            | ArithExpr::Var { .. }
-                            | ArithExpr::Call { .. }
-                            | ArithExpr::Index { .. }
-                    ) {
-                        raw_exp
-                    } else {
-                        format!("({raw_exp})")
-                    };
                     let is_plain_single =
                         factors.len() == 1 && matches!(factors.first(), Some((_, 1)));
-                    if is_plain_single
-                        && matches!(&exp_expr, ArithExpr::Int { digits: d, .. } if d.chars().any(|c| c != '0'))
-                    {
-                        let unit_name = factors.first().map_or("", |(n, _)| n.as_str());
-                        return Err(LangError::at(
-                            line,
+                    let msg = match &self.peek().kind {
+                        TokenKind::Int(d) if d.chars().all(|c| c == '0') => {
                             format!(
-                                "Ambiguous power on grained quantity `{base_str} ^ {exp_hint}`: write `{base_str}^{exp_hint}` to raise only the unit (`{unit_name}`) to the power `{exp_hint}`, or `({base_str})^{exp_hint}` to raise the entire quantity (`{base_str}`) to the power `{exp_hint}`."
-                            ),
-                        ));
-                    }
-                    return Err(LangError::at(
-                        line,
-                        format!(
-                            "Ambiguous power on grained quantity `{base_str} ^ {exp_hint}`: wrap the quantity in parentheses like `({base_str})^{exp_hint}` to raise the entire quantity to the power `{exp_hint}`."
-                        ),
-                    ));
+                                "Exponent must be at least 1 (raising to the 0th power is not permitted), and grained quantities must be wrapped in parentheses like `({base_str})^2`."
+                            )
+                        }
+                        TokenKind::Minus => {
+                            format!(
+                                "Exponent must be a positive bare whole number (`>= 1`), and grained quantities must be wrapped in parentheses like `({base_str})^2`."
+                            )
+                        }
+                        TokenKind::Int(d) if is_plain_single => {
+                            let unit_name = factors.first().map_or("", |(n, _)| n.as_str());
+                            format!(
+                                "Ambiguous power on grained quantity `{base_str} ^ {d}`: write `{base_str}^{d}` to raise only the unit (`{unit_name}`) to the power `{d}`, or `({base_str})^{d}` to raise the entire quantity (`{base_str}`) to the power `{d}`."
+                            )
+                        }
+                        TokenKind::Int(d) => {
+                            format!(
+                                "Ambiguous power on grained quantity `{base_str} ^ {d}`: wrap the quantity in parentheses like `({base_str})^{d}` to raise the entire quantity to the power `{d}`."
+                            )
+                        }
+                        TokenKind::Word(w) => {
+                            format!(
+                                "Ambiguous power on grained quantity `{base_str} ^ {w}`: wrap the quantity in parentheses like `({base_str})^{w}` to raise the entire quantity to the power `{w}`."
+                            )
+                        }
+                        _ => {
+                            format!(
+                                "Ambiguous power on grained quantity `{base_str} ^ ...`: wrap the quantity in parentheses like `({base_str})^2` to raise the entire quantity to a power."
+                            )
+                        }
+                    };
+                    return Err(LangError::at(line, msg));
                 }
             }
 
@@ -1090,7 +1107,20 @@ impl Parser {
             self.check_expr_depth(line, chain.len())?;
 
             if self.at_arith_unary_prefix() {
-                let final_exp = self.parse_arith_unary()?;
+                let saved_depth = self.expr_depth;
+                self.expr_depth = saved_depth.saturating_add(chain.len());
+                let res = if self.expr_depth > MAX_EXPR_DEPTH {
+                    Err(LangError::at(
+                        line,
+                        format!(
+                            "Expression has too many chained or nested operations (limit: {MAX_EXPR_DEPTH}). Break long expressions into smaller `let` steps."
+                        ),
+                    ))
+                } else {
+                    self.parse_arith_unary()
+                };
+                self.expr_depth = saved_depth;
+                let final_exp = res?;
                 return self.fold_pow_chain(chain, final_exp);
             }
 
@@ -1335,6 +1365,7 @@ impl Parser {
             self.skip_newlines();
         }
         self.expect_token(TokenKind::RBrace, "'}' to close space block")?;
+        self.expect_stmt_end()?;
         Ok(SpaceDecl {
             line,
             name,
@@ -1717,6 +1748,7 @@ impl Parser {
             BTreeMap::new()
         };
         let (steps, conclusions) = self.parse_proof_body(true)?;
+        self.expect_stmt_end()?;
         Ok(ProofDecl {
             line,
             goals,

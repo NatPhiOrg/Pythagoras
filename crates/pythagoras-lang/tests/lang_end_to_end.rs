@@ -1917,7 +1917,8 @@ fn diagnostics_cli_help_topics_and_howto_examples_verify_cleanly() {
         .unwrap_err()
         .to_string();
     assert!(exp_err.contains("dx^2 = 0"));
-    assert!(!exp_err.contains("(1 * dx)"));
+    assert!(!exp_err.contains("`(1 * dx)`"));
+    assert!(exp_err.contains("`1 * dx^2`") && exp_err.contains("`(1 * dx)^2`"));
 
     let mixed_err = run_source("define dx as dx^2 = 0\nshow 2px·dx\n")
         .unwrap_err()
@@ -1934,7 +1935,8 @@ fn diagnostics_cli_help_topics_and_howto_examples_verify_cleanly() {
         .unwrap_err()
         .to_string();
     assert!(fn_exp_err.contains("dx^2 = 0"));
-    assert!(!fn_exp_err.contains("(1 * dx)"));
+    assert!(!fn_exp_err.contains("`(1 * dx)`"));
+    assert!(fn_exp_err.contains("`1 * dx^2`") && fn_exp_err.contains("`(1 * dx)^2`"));
 
     // 2. Multi-term division trace must not report a misleading single-term common factor.
     let multi_div_exp = expand_source("let m = (1/2 + 1/6) / 1\n").unwrap();
@@ -2481,6 +2483,75 @@ fn exponentiation_precedence_stored_equality_limits_and_layer_zero_isolation() {
     let l0_report = run_source(layer0).unwrap();
     assert_eq!(l0_report.proofs.len(), 1);
     assert_eq!(l0_report.contradiction_count(), 0);
+
+    // P1: Repeated prefixed exponents and ambiguous grained chains return clean errors (no stack overflow).
+    let neg_chain = format!("{}1\n", "1^-".repeat(2048));
+    let neg_err = run_source(&neg_chain).unwrap_err().to_string();
+    assert!(neg_err.contains("limit: 256"), "{neg_err}");
+
+    let grained_chain = format!("{}1\n", "1a ^ ".repeat(2048));
+    let grained_err = run_source(&grained_chain).unwrap_err().to_string();
+    assert!(grained_err.contains("Ambiguous power"), "{grained_err}");
+
+    // Valid prefixed exponent (`2^count of [5, 7]`) still works cleanly.
+    assert_eq!(
+        run_source("check 2^count of [5, 7] == 4\n")
+            .unwrap()
+            .checks_passed,
+        1
+    );
+
+    // Zero/negative grained-power hints explain positive exponent rather than suggesting invalid `(5a)^0`.
+    let zero_hint = run_source("5a ^ 0\n").unwrap_err().to_string();
+    assert!(!zero_hint.contains("(5a)^0"), "{zero_hint}");
+    assert!(zero_hint.contains("at least 1"), "{zero_hint}");
+    let neg_hint = run_source("5a ^ -2\n").unwrap_err().to_string();
+    assert!(!neg_hint.contains("(5a)^-2"), "{neg_hint}");
+
+    // `2i^3` with `i` declared suggests `2 * i^3` or `(2 * i)^3` rather than `i * i`.
+    let ext_pow_hint = run_source("define i as i^2 = -1\n2i^3\n")
+        .unwrap_err()
+        .to_string();
+    assert!(ext_pow_hint.contains("2 * i^3"), "{ext_pow_hint}");
+    assert!(ext_pow_hint.contains("(2 * i)^3"), "{ext_pow_hint}");
+
+    // P2: Exact 65,536-bit boundary (`2^65535` fits, `2^65536` and 65,537+ bit sums/law squares reject).
+    assert!(run_source("let ok = 2^65535\n").is_ok());
+    assert!(run_source("let over = 2^65536\n").is_err());
+    for over_expr in [
+        "let a = 2^32767\nlet c = apply (-1) to (a + a)\n(c + c * 1x)^2\n",
+        "let a = 2^32767\nlet c = apply (-1) to (a + a)\n(c - c * 1x)^2\n",
+        "let a = 2^32767\nlet c = apply (-1) to (a + a)\n(c/1 + c * 1x/1)^2\n",
+        "define t as t^2 = 16\n(t * 2^32767)^2\n",
+    ] {
+        let err = run_source(over_expr).unwrap_err().to_string();
+        assert!(err.contains("65536"), "expected bit-limit error: {err}");
+    }
+    // Nilpotent `dx^2 = 0` with large `dx` coefficient (`40,002` bits) is NOT falsely rejected.
+    assert!(run_source("define dx as dx^2 = 0\nlet z = (1 + 2^40000 * dx)^2\n").is_ok());
+
+    // M1: Trailing tokens on the same line after a closing block `}` are rejected cleanly.
+    for trailing in [
+        "define f(x) { x * x } + 5\n",
+        "grains { base px } + 1\n",
+        "space \"S\" { kind K } + 1\n",
+        "prove (1 = 1) in \"GRA\" {\n  1. 1 = 1 by same\n  Conclusion: from 1\n} + 1\n",
+    ] {
+        assert!(
+            run_source(trailing).is_err(),
+            "expected statement-end error for: {trailing}"
+        );
+    }
+
+    // Distinct RZA amounts with identical squares and cubes (`{0,1,3,4}` vs `{0,1,2,3,4}`).
+    let eq_sq = r#"
+        let a = 1 + 1x + 1x^3 + 1x^4
+        let b = a + 0x^2
+        check a != b
+        check a^2 == b^2
+        check a^3 == b^3
+    "#;
+    assert_eq!(run_source(eq_sq).unwrap().checks_passed, 3);
 }
 
 #[test]

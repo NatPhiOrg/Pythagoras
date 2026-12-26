@@ -540,9 +540,9 @@ impl Env {
                 }
                 if self.has_run_arith {
                     let msg = if self.interactive {
-                        "`grains { ... }` must appear before any calculations, definitions, or arithmetic spaces so every quantity resolves under the same unit table. Use `:reset` to start a fresh session."
+                        "`grains { ... }` must appear before any calculations, definitions, or arithmetic spaces/proofs so every quantity resolves under the same unit table. Use `:reset` to start a fresh session."
                     } else {
-                        "`grains { ... }` must appear before any calculations, `define`, `let`, `show`, `check`, or arithmetic spaces so every quantity resolves under the same unit table."
+                        "`grains { ... }` must appear before any calculations, `define`, `let`, `show`, `check`, or arithmetic spaces/proofs so every quantity resolves under the same unit table."
                     };
                     return Err(LangError::at(*line, msg));
                 }
@@ -1450,9 +1450,14 @@ impl Env {
                 let is_plain_single = factors.len() == 1 && matches!(factors.first(), Some((_, 1)));
                 let guidance = if is_plain_single {
                     format!("Write `({digits} * {name})` instead of `{raw}`.")
+                } else if factors.len() == 1 {
+                    let exp = factors.first().map_or(2, |(_, e)| *e);
+                    format!(
+                        "Write explicit multiplication such as `{digits} * {name}^{exp}` or `({digits} * {name})^{exp}` instead of `{raw}`."
+                    )
                 } else {
                     format!(
-                        "Keep physical grains separate from \"{name}\" and write explicit multiplication (such as `{name} * {name}`) instead of `{raw}`."
+                        "Keep physical grains separate from \"{name}\" and write explicit multiplication instead of `{raw}`."
                     )
                 };
                 return Err(LangError::at(

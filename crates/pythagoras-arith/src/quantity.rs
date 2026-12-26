@@ -202,35 +202,11 @@ impl Amount {
     /// Preserves all grains and recorded zeros (`p^1 == p`, `p^2 == p * p`).
     /// Rejects `exp == 0` and enforces bit-length and term-count safety limits.
     pub fn pow(&self, exp: u32) -> ArithResult<Self> {
-        use crate::number::{check_pow_bit_budget, check_pow_initial_bits, pow_zero_error};
-        if exp == 0 {
-            return Err(pow_zero_error());
+        use crate::number::{check_pow_initial_bits, pow_by_squaring};
+        if exp > 1 {
+            check_pow_initial_bits(self.max_bits(), exp)?;
         }
-        if exp == 1 {
-            return Ok(self.clone());
-        }
-        check_pow_initial_bits(self.max_bits(), exp)?;
-        let mut base = self.clone();
-        let mut acc: Option<Self> = None;
-        let mut e = exp;
-        while e > 0 {
-            if e & 1 == 1 {
-                acc = Some(match acc {
-                    None => base.clone(),
-                    Some(prev) => {
-                        check_pow_bit_budget(prev.max_bits(), base.max_bits())?;
-                        prev.pair_bounded(&base)?
-                    }
-                });
-            }
-            e = e.wrapping_shr(1);
-            if e > 0 {
-                let b = base.max_bits();
-                check_pow_bit_budget(b, b)?;
-                base = base.pair_bounded(&base)?;
-            }
-        }
-        Ok(acc.unwrap_or_else(|| self.clone()))
+        pow_by_squaring(self, exp, true, 0, Self::max_bits, Self::pair_bounded)
     }
 
     /// Apply a signed [`Difference`] to this [`Amount`], failing cleanly if any
@@ -479,37 +455,13 @@ impl Difference {
     /// Preserves signs, grains, and recorded zeros (`(-2)^2 == +4`, `(-2)^3 == -8`, `d^1 == d`).
     /// Rejects `exp == 0` and enforces bit-length and term-count safety limits.
     pub fn pow(&self, exp: u32) -> ArithResult<Self> {
-        use crate::number::{check_pow_bit_budget, check_pow_initial_bits, pow_zero_error};
-        if exp == 0 {
-            return Err(pow_zero_error());
-        }
-        if exp == 1 {
-            return Ok(self.clone());
-        }
-        if let Some((_, c)) = self.single_term() {
-            check_pow_initial_bits(c.bit_len(), exp)?;
-        }
-        let mut base = self.clone();
-        let mut acc: Option<Self> = None;
-        let mut e = exp;
-        while e > 0 {
-            if e & 1 == 1 {
-                acc = Some(match acc {
-                    None => base.clone(),
-                    Some(prev) => {
-                        check_pow_bit_budget(prev.max_bits(), base.max_bits())?;
-                        prev.pair_bounded(&base)?
-                    }
-                });
-            }
-            e = e.wrapping_shr(1);
-            if e > 0 {
-                let b = base.max_bits();
-                check_pow_bit_budget(b, b)?;
-                base = base.pair_bounded(&base)?;
+        use crate::number::{check_pow_initial_bits, pow_by_squaring};
+        if exp > 1 {
+            if let Some((_, c)) = self.single_term() {
+                check_pow_initial_bits(c.bit_len(), exp)?;
             }
         }
-        Ok(acc.unwrap_or_else(|| self.clone()))
+        pow_by_squaring(self, exp, false, 0, Self::max_bits, Self::pair_bounded)
     }
 }
 

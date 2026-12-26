@@ -203,34 +203,15 @@ impl AlgebraicExt {
     ///
     /// Rejects `exp == 0` and enforces `MAX_POW_BITS`.
     pub fn pow(&self, exp: u32) -> ArithResult<Self> {
-        use crate::number::{check_pow_bit_budget, pow_zero_error};
-        if exp == 0 {
-            return Err(pow_zero_error());
-        }
-        if exp == 1 {
-            return Ok(self.clone());
-        }
-        let mut base = self.clone();
-        let mut acc: Option<Self> = None;
-        let mut e = exp;
-        while e > 0 {
-            if e & 1 == 1 {
-                acc = Some(match acc {
-                    None => base.clone(),
-                    Some(prev) => {
-                        check_pow_bit_budget(prev.max_bits(), base.max_bits())?;
-                        prev.mul(&base)?
-                    }
-                });
-            }
-            e = e.wrapping_shr(1);
-            if e > 0 {
-                let b = base.max_bits();
-                check_pow_bit_budget(b, b)?;
-                base = base.mul(&base)?;
-            }
-        }
-        Ok(acc.unwrap_or_else(|| self.clone()))
+        use crate::number::pow_by_squaring;
+        pow_by_squaring(
+            self,
+            exp,
+            false,
+            self.square_law.max_bits(),
+            Self::max_bits,
+            Self::mul,
+        )
     }
 }
 
