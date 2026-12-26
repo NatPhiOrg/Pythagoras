@@ -1129,6 +1129,28 @@ fn positive_exponentiation_preserves_stored_equality_and_enforces_limits() {
         four_grains.pow(100).unwrap_err().category,
         ArithErrorCategory::InvalidInput
     );
+
+    // `p^1` returns `p` as a zero-growth identity even for an existing >100,000-term Amount/Difference,
+    // while `p^2` enforces the term-multiplication and term-count safety limits immediately.
+    let x = Unit::of("x").unwrap();
+    let mut many = Amount::bare(1u64);
+    for k in 0u32..17 {
+        let exp = 1u32.checked_shl(k).unwrap();
+        let factor = Amount::bare(1u64).add(&Amount::of(1u64, x.pow(exp).unwrap()));
+        many = many.pair(&factor).unwrap();
+    }
+    assert_eq!(many.terms().len(), 131_072);
+    assert_eq!(many.pow(1).unwrap(), many);
+    assert_eq!(
+        many.pow(2).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
+    let many_diff = Difference::from(&many);
+    assert_eq!(many_diff.pow(1).unwrap(), many_diff);
+    assert_eq!(
+        many_diff.pow(2).unwrap_err().category,
+        ArithErrorCategory::InvalidInput
+    );
 }
 
 #[test]

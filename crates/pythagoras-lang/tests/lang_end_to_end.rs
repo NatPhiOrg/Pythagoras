@@ -2523,6 +2523,10 @@ fn exponentiation_precedence_stored_equality_limits_and_layer_zero_isolation() {
         "let a = 2^32767\nlet c = apply (-1) to (a + a)\n(c - c * 1x)^2\n",
         "let a = 2^32767\nlet c = apply (-1) to (a + a)\n(c/1 + c * 1x/1)^2\n",
         "define t as t^2 = 16\n(t * 2^32767)^2\n",
+        "let n = 3 * 2^32766\n(n + n * 1x)^2\n",
+        "let n = 3 * 2^32766\n(n - n * 1x)^2\n",
+        "let n = 3 * 2^32766\n(n/1 + n * 1x/1)^2\n",
+        "define t as t^2 = 2\nlet n = 3 * 2^32766\n(n * t)^2\n",
     ] {
         let err = run_source(over_expr).unwrap_err().to_string();
         assert!(err.contains("65536"), "expected bit-limit error: {err}");
