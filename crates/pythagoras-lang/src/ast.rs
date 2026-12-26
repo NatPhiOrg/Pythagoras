@@ -15,7 +15,7 @@ pub struct Program {
 /// One top-level statement in a `.ptg` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stmt {
-    /// A `grains [ ... ]` unit-conversion block.
+    /// A `grains { ... }` unit-conversion block.
     Grains {
         /// 1-based source line.
         line: usize,
@@ -50,7 +50,7 @@ pub enum Stmt {
         line: usize,
         /// Declared generator symbol name (e.g. `"i"`, `"dx"`, `"t"`).
         symbol: String,
-        /// Signed integer `k` in `symbol^2 = k` (stored as text, e.g. `"-1"`, `"0"`, `"2"`).
+        /// Integer or rational `k` in `symbol^2 = k` (stored as text, e.g. `"-1"`, `"0"`, `"2"`, `"3/4"`).
         square_law: String,
     },
     /// A `show expr` explicit output statement (optional alias for a bare expression).
@@ -74,13 +74,13 @@ pub enum Stmt {
         /// Checked condition.
         check: CondExpr,
     },
-    /// A zero-law algebraic `space "Name" [ ... ]` declaration.
+    /// A zero-law algebraic `space "Name" { ... }` declaration.
     Space(SpaceDecl),
-    /// A `proof "Title" in "Space" [ ... ]` block.
+    /// A `prove (...) in "Space" { ... }` block.
     Proof(ProofDecl),
 }
 
-/// One declaration inside a `grains [ ... ]` block.
+/// One declaration inside a `grains { ... }` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrainDecl {
     /// `base px`

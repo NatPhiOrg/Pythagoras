@@ -36,34 +36,38 @@ define spread_from_x(p1, p2)
 #    Horizontal spread from origin to [3px, 0px] = 0px^2/9px^2.
 let origin = [0px, 0px]
 let corner = [1px, 1px]
+
 let side_q = quadrance(origin, [1px, 0px])
+side_q
+check side_q == +1px^2
+
 let diag_q = quadrance(origin, corner)
+diag_q
+check diag_q == +2px^2
+
 let corner_spread = spread_from_x(origin, corner)
+corner_spread
+check corner_spread == 1px^2 / 2px^2
+
 let horiz_spread = spread_from_x(origin, [3px, 0px])
+horiz_spread
+check horiz_spread == 0px^2 / 9px^2
 
 # 2. The classic 3-4-5 right triangle:
 #    Q1 = +9px^2, Q2 = +16px^2, Q3 = +25px^2 (exact Pythagoras: Q1 + Q2 == Q3).
 let a = [0px, 0px]
 let b = [3px, 0px]
 let c = [3px, 4px]
+
 let q1 = quadrance(a, b)
+q1
 let q2 = quadrance(b, c)
+q2
 let q3 = quadrance(a, c)
-let s_ac = spread_from_x(a, c)
-
-show side_q
-show diag_q
-show corner_spread
-show horiz_spread
-show q1
-show q2
-show q3
-show s_ac
-
-check side_q == +1px^2
-check diag_q == +2px^2
-check corner_spread == 1px^2 / 2px^2
-check horiz_spread == 0px^2 / 9px^2
+q3
 check q1 + q2 == q3
 check q3 == +25px^2
+
+let s_ac = spread_from_x(a, c)
+s_ac
 check s_ac == 16px^2 / 25px^2

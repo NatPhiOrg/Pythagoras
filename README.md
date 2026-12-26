@@ -50,7 +50,7 @@ Keeping the floor free of hidden assumptions makes three everyday ideas easy to 
 
 ## Grained Arithmetic (The Practical Default Space)
 
-Sitting directly above the algebraic floor is our **practical default space** for counting and measurement. In symbolic proof spaces (`space` / `prove`), these algebraic laws (grouping, order, zero identity, cancellation, and `0 != 1`) are **declared explicitly** in `"Grained Arithmetic"` rather than baked into the floor—so any custom symbolic space remains free to drop them (while the basic logical laws above remain built into the floor). Concrete Layer 1 calculations (`let`, `show`, `check`) always evaluate using the grained arithmetic rules below.
+Sitting directly above the algebraic floor is our **practical default space** for counting and measurement. In symbolic proof spaces (`space` / `prove`), these algebraic laws (grouping, order, zero identity, cancellation, and `0 != 1`) are **declared explicitly** in `"Grained Arithmetic"` rather than baked into the floor—so any custom symbolic space remains free to drop them (while the basic logical laws above remain built into the floor). Concrete Layer 1 calculations (`let`, bare expressions, `check`) always evaluate using the grained arithmetic rules below.
 
 ### 1. Grained Quantities
 Finite discrete quantity is fundamental, and every measured quantity carries an explicit indivisible unit, called a **grain** (`a`, `px`, `mm`, `tick`; pure repetition counts use the bare unit `1`). Convertible units within the same family resolve down to their finest shared base grain.

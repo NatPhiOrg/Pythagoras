@@ -29,11 +29,12 @@ ptg> 4a - 5a
 Those three lines already show the three core ideas of Pythagoras:
 1. **Units glue directly onto numbers:** `3a` means three units of `a`; `1a` means one unit of `a`. A bare word by itself (like `a`) is a **variable name**, not a unit.
 2. **Different units never silently merge:** `3a + 4b` stays `3a + 4b`.
-3. **Counts and changes are separate kinds:** Pure counts are non-negative **`Amount`s** (`7a`). Subtracting produces a signed **`Difference`** (`-1a`), which always prints a leading `+` or `-` sign and knows its **direction** (`down`, `same`, or `up`).
+3. **Counts and changes are separate kinds:** Pure counts are non-negative **`Amount`s** (`7a`). Subtracting produces a signed **`Difference`** (`-1a`), which always prints a leading `+` or `-` sign and knows its **direction** (`down`, `same`, `up`, or `incomparable` when different grains move in opposite directions, as in `1a - 1b`).
 
 Inside `ptg>`:
 - Type any expression on one line and press Enter.
 - Type `help` (or `help grains`, `help ratios`, `help calculus`, `help algebra`, `help lists`, `help proofs`, `help spaces`) for quick examples. *(Note: `ptg --help` in your terminal shows CLI flags; `help <topic>` is typed inside `ptg>`.)*
+- Type `:reset` at any time to clear all variables, unit tables, and declared symbols and start a fresh session. *(If you work straight through this guide inside one `ptg>` session, type `:reset` before any section marked for a fresh session.)*
 - If you start a multi-line `{ ... }` block and see `...>`, type `:abort` to cancel it or `quit` / `exit` to leave `ptg>` from anywhere.
 
 ---
@@ -46,7 +47,7 @@ A `.ptg` file is just an ordinary **plain text file** whose name ends in `.ptg`.
 
 ### How lines work in a `.ptg` file
 A `.ptg` file uses the exact same expressions as `ptg>`:
-- **Bare expression** (`3a + 4a`, `steps of m`, `f(4 + dx)`) — evaluates and prints its value when you run `ptg run`. *(You can also write `show expr` optionally if you want to label an output line explicitly in a longer script.)*
+- **Bare expression** (`3a + 4a`, `steps of m`, `f(4 + dx)`) — evaluates and prints its value when you run `ptg run`. *(You can also write `show expr` optionally as an explicit print statement.)*
 - **`let name = expr`** — gives a value a permanent name quietly (unlike `ptg>`, names in a file cannot be reassigned later).
 - **`check cond`** — checks a condition (`==`, `!=`, `<`, `<=`, `>`, `>=`, or `same_proportion(...)`) and fails with an error if it is false.
 - **`prove (...) in "Space" { ... }`** — verifies a step-by-step symbolic proof.
@@ -56,7 +57,7 @@ Two global rules to know up front:
 - **`=` vs. `==`:** In calculations, `=` binds a name (`let x = 5`) and `==` checks equality (`check 3a + 4a == 7a`). Inside `space` and `prove` blocks, `=` means mathematical equality (`1 + 1 = 2`).
 
 ### Create and run `hello.ptg`
-Save these 7 lines as a plain text file named `hello.ptg`:
+Save this as a plain text file named `hello.ptg`:
 ```ptg
 # Lines starting with # are comments.
 let m = measure 47mm by 10mm
@@ -81,7 +82,9 @@ Running `ptg run hello.ptg` prints:
 4 step(s) of (10mm) with (7mm) leftover
 +4
 7mm
+OK (hello.ptg): 1 check(s) passed.
 ```
+*(If a file has only calculations and no `check` or `prove` lines, `ptg run` prints just the calculation results with no `OK` summary line.)*
 
 ---
 
@@ -99,8 +102,10 @@ You can invent and use any unit name immediately (`3a`, `47mm`, `10tick`):
 - Turning a `Difference` back into a non-negative `Amount` is never automatic. To shift a non-negative `Amount` (failing cleanly if any grain would drop below zero), use **`apply <diff> to <amount>`**.
 - Comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`) require matching kinds, so `check +50 == 50` is an intentional error (`Difference` vs. `Amount`).
 
-### Reading named parts with `of`
-Pythagoras reads parts of structured values using plain English **`<part> of <value>`** — such as `steps of m`, `remainder of m`, `count of xs`, `sum of xs`, `base of z`, and `dx of d`.
+### Reading named parts & grouping prefix words
+- Pythagoras reads parts of structured values using plain English **`<part> of <value>`** — such as `steps of m`, `remainder of m`, `count of xs`, `sum of xs`, `base of z`, and `dx of d`.
+- **One simple grouping rule:** Prefix words (`simplify`, `combine`, `direction`, `<part> of`) apply to the single value right after them. When giving them a compound expression, wrap it in parentheses: `simplify (6/10)`, `combine (1/3 + 2/4)`, `direction (4a - 5a)`, `sum of (0 to 4)`. When the argument already has a name (`let d = 4a - 5a`), no parentheses are needed (`direction d`).
+- Note that `down`, `same`, `up`, and `incomparable` are displayed outcomes of `direction (...)`, not input literals (so they aren't used directly inside `check ... == down`).
 
 ```ptg
 # Non-negative Amounts
@@ -126,6 +131,8 @@ remainder of m                # 7mm
 ```
 
 ### Optional unit-conversion table (`grains { ... }`)
+*(In `ptg>`, type `:reset` before running this section in a fresh session.)*
+
 If you want related units to convert automatically — and want unit typos like `0mn` caught right away — put one `grains { ... }` block at the **very top** of a file (before any calculations, `define`, `let`, `check`, or arithmetic space).
 - `base <name>` declares the smallest indivisible unit in a family.
 - `1<derived> = <count><existing>` defines a larger unit in terms of one already declared; all units in that family resolve down to their shared `base` grain.
@@ -190,6 +197,8 @@ direction (1/2 - 2/4)         # same  (exact zero proportion; records stay intac
 
 ## 5. Calculus Without Limits
 
+*(In `ptg>`, type `:reset` before running this section if you already used `dx` or `grains { ... }` earlier.)*
+
 You can define pure, non-recursive functions with **`define name(arg) = expr`**. Start with the simplest curve: `f(x) = x * x`, examined at `x = 4`.
 
 When you step away from `4`, Pythagoras lets you see **three exact answers** — with zero limits, zero `h → 0`, and zero floating-point rounding:
@@ -233,6 +242,8 @@ inv(2 + dx)                   # 1/2 - 1/4*dx  (exact slope -1/x^2 at x = 2)
 ---
 
 ## 6. Exact `√2`, `i`, and Rational Squares
+
+*(In `ptg>`, type `:reset` before running this section if you already used `t`, `i`, or `k` as grains earlier.)*
 
 The exact same 2-slot paired-number rule (`define <sym> as <sym>^2 = <k>`) works for any integer or rational `k`:
 - **`t^2 = 2`** gives exact arithmetic with `√2` (as a formal root, without picking a `+` or `-` sign and without infinite decimals).
@@ -307,6 +318,8 @@ Pythagoras provides two built-in arithmetic spaces:
 Inside `"GRA"`, `"RZA"`, or any space that `starts with` them, **`by arithmetic`** verifies a concrete `Amount` `+` / `*` claim (`=` or `!=`) directly through the arithmetic engine while keeping your exact written terms intact.
 
 ### Solving an equation symbolically (`starts with "GRA"`)
+*(In `ptg>`, type `:reset` before running this section since it declares a `grains { ... }` block.)*
+
 Here we extend `"GRA"` into a space `"Solver"` that introduces one unknown symbol `x` and one given equation (`x + 3mm = 1cm`), then prove `x = 7mm`:
 - `by chain (1, 2)` chains `A = B` (line 1) and `B = C` (line 2) into `A = C`.
 - `by cancel_add (A = x, B = 7mm, C = 3mm) because of 3` plugs `x`, `7mm`, `3mm` into `cancel_add` and cites line 3 as proof of its `if` premise.
@@ -390,8 +403,9 @@ prove ((flip_A then flip_B) != (flip_B then flip_A))
 
 ## 9. Common Gotchas
 
+- **Compound expressions after `simplify`, `combine`, `direction`, or `of`:** Wrap them in parentheses — `simplify (6/10)`, `combine (1/3 + 2/4)`, `direction (4a - 5a)`, `sum of (0 to 4)`.
 - **Stray `a` vs. `1a`:** Standalone words are variables, so write `110 / 1a`, not `110 / a`.
 - **Glued `2i` / `2k` vs. `2 * i` / `(2 * k)`:** Declared paired-number symbols stay separate from grains — write `1 / (2 * k)`, not `1 / 2k`, and don't reuse a declared symbol like `dx` as a grain (`1dx`) in the same file.
 - **`1/3 + 2/4` stays uncombined:** Use `combine (...)` for a least common denominator (`10/12`), `simplify (...)` for lowest terms (`5/6`), or `check same_proportion(...)` to compare without altering records.
-- **`Amount` vs. `Difference` in `check`:** `100 - 30 - 20` widens cleanly to `+50` (`Difference`), but `check +50 == 50` intentionally errors because `Difference` and `Amount` are distinct kinds (`check +50 == +50` passes).
-- **Stuck at `...>` in `ptg>`?** Type `:abort` to cancel the unfinished multi-line block, or `quit` to exit.
+- **`Amount` vs. `Difference` vs. `Ratio` in `check`:** `check +50 == 50` and `check dx of d == 8` intentionally error because they have different kinds (`check +50 == +50` and `check dx of d == 8/1` pass).
+- **Need a fresh session or stuck at `...>` in `ptg>`?** Type `:reset` to wipe the session clean, `:abort` to cancel an unfinished multi-line block, or `quit` to exit.

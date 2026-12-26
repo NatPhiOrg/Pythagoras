@@ -1069,6 +1069,12 @@ impl Parser {
                 factors,
             }),
             TokenKind::Word(name) => {
+                if name == "same_proportion" {
+                    return Err(LangError::at(
+                        tok.line,
+                        "`same_proportion(...)` is a condition, not an arithmetic value. Write `check same_proportion(a, b)` to verify it, or `if same_proportion(a, b) then ... else ...` to branch on it.",
+                    ));
+                }
                 if matches!(self.peek().kind, TokenKind::LParen) {
                     self.advance();
                     let mut args = Vec::new();

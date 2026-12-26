@@ -1,44 +1,47 @@
-# Finite 2D Algebraic Extensions in Pythagoras (.ptg)
+# Paired-Number Algebraic Extensions in Pythagoras (.ptg)
 #
-# `define t as t^2 = k` constructs the exact finite 2D operator algebra
-# isomorphic to the 2x2 matrix [[a, k*b], [b, a]] — zero continuum, zero floats:
-#   - i^2 = -1   -> 90-degree quarter-turn (exact complex arithmetic)
-#   - dx^2 = 0   -> algebraic calculus without limits (exact derivatives)
-#   - t^2 = 2    -> exact √2 algebra (Pell lattice a^2 - 2*b^2)
+# A paired number has two exact rational components, a + b*t.
+# You choose what happens when t is multiplied by itself (`define t as t^2 = k`):
+#   - i^2 = -1   gives exact rational complex arithmetic (90-degree quarter-turns)
+#   - dx^2 = 0   extracts exact first derivatives with zero limits
+#   - t^2 = 2    lets us calculate exactly with a formal square root of 2
 
-# 1. Exact complex arithmetic (90-degree quarter-turn i^2 = -1)
+# 1. Exact complex arithmetic (`i^2 = -1`)
 define i as i^2 = -1
-let z = (3 + 2 * i) * (1 - 4 * i)
-let q = (3 + 2 * i) / (1 + i)
 
-# 2. Algebraic calculus without limits vs. actual 1-grain discrete step (dx^2 = 0)
+let z = (3 + 2 * i) * (1 - 4 * i)
+z                                   # 11 - 10*i
+check base of z == 11 / 1
+check i of z == -10 / 1
+
+let q = (3 + 2 * i) / (1 + i)
+q                                   # 5/2 - 1/2*i
+check base of q == 5 / 2
+check i of q == -1 / 2
+
+# 2. Algebraic calculus without limits vs. actual 1-grain discrete step (`dx^2 = 0`)
 define dx as dx^2 = 0
 define f(x) = x * x
 
-let formal = f(4 + dx)              # = 16 + 8*dx
-let formal_slope = dx of formal     # = 8/1 (exact algebraic derivative)
-let grain_step = f(5) - f(4)        # = +9  (exact Difference: change across 1 whole grain)
-
-# 3. Finite t^2 = 2 operator (Pell's equation: (3 + 2*t) * (3 - 2*t) = 9 - 8 = 1)
-define t as t^2 = 2
-let pell_unit = 3 + 2 * t
-let pell_conj = 3 - 2 * t
-let pell_norm = pell_unit * pell_conj
-let scaled = 3 * t
-
-show z
-show q
-show formal
-show formal_slope
-show grain_step
-show pell_norm
-
-check base of z == 11 / 1
-check i of z == -10 / 1
-check base of q == 5 / 2
-check i of q == -1 / 2
+let formal = f(4 + dx)
+formal                              # 16 + 8*dx
 check base of formal == 16 / 1
+
+let formal_slope = dx of formal
+formal_slope                        # 8/1 (exact algebraic derivative)
 check formal_slope == 8 / 1
+
+let grain_step = f(5) - f(4)
+grain_step                          # +9 (exact Difference across 1 whole grain)
 check grain_step == +9
-check pell_norm == 1 + 0 * t
+
+# 3. Formal square root of 2 (`t^2 = 2`)
+define t as t^2 = 2
+let unit = 3 + 2 * t
+let conj = 3 - 2 * t
+let norm = unit * conj
+norm                                # 1 + 0*t
+check norm == 1 + 0 * t
+
+let scaled = 3 * t
 check scaled * scaled == 18 + 0 * t

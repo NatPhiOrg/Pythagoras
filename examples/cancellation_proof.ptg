@@ -20,9 +20,9 @@
 
 space "Classroom Amounts" starts with "Grained Arithmetic"
 {
-  # Introduce three named amounts: an unknown x, plus 3a and 4a
+  # Introduce one unknown amount `x` (concrete grained amounts like `3a` and `4a` resolve automatically)
   symbols:
-    x, 3a, 4a : Amount
+    x : Amount
 
   # Given fact: x + 3a equals 4a + 3a
   rule given: (x + 3a) = (4a + 3a)

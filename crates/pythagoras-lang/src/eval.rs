@@ -308,7 +308,7 @@ fn render_checked_steps(
 /// Complete record returned after running or checking a `.ptg` program.
 #[derive(Debug, Clone)]
 pub struct RunReport {
-    /// Lines produced by `show` statements.
+    /// Lines produced by top-level expressions and `show` statements.
     pub outputs: Vec<String>,
     /// Named values bound by top-level `let` statements.
     pub bindings: BTreeMap<String, Value>,
@@ -383,6 +383,13 @@ impl Session {
         Ok(Self {
             env: Env::new(true, true)?,
         })
+    }
+
+    /// Clear all bindings, functions, grain tables, algebraic extensions, custom spaces,
+    /// and proofs, restoring a brand-new interactive session.
+    pub fn reset(&mut self) -> LangResult<()> {
+        self.env = Env::new(true, true)?;
+        Ok(())
     }
 
     /// Evaluate one interactive input (either statements or a bare expression)
@@ -532,10 +539,12 @@ impl Env {
                     ));
                 }
                 if self.has_run_arith {
-                    return Err(LangError::at(
-                        *line,
-                        "`grains { ... }` must appear before any `define`, `let`, `show`, or `check` statements so every quantity resolves under the same unit table.",
-                    ));
+                    let msg = if self.interactive {
+                        "`grains { ... }` must appear before any calculations, definitions, or arithmetic spaces so every quantity resolves under the same unit table. Use `:reset` to start a fresh session."
+                    } else {
+                        "`grains { ... }` must appear before any calculations, `define`, `let`, `show`, `check`, or arithmetic spaces so every quantity resolves under the same unit table."
+                    };
+                    return Err(LangError::at(*line, msg));
                 }
                 let mut table = GrainTable::new();
                 for decl in decls {
@@ -613,8 +622,17 @@ impl Env {
                 body,
             } => {
                 validate_binding_name(*line, name, "function name")?;
+                let mut seen_params = BTreeSet::new();
                 for p in params {
                     validate_binding_name(*line, p, "parameter name")?;
+                    if !seen_params.insert(p.as_str()) {
+                        return Err(LangError::at(
+                            *line,
+                            format!(
+                                "Function \"{name}\" declares parameter \"{p}\" more than once."
+                            ),
+                        ));
+                    }
                 }
                 for (lline, lname, _) in locals {
                     validate_binding_name(*lline, lname, "local variable name")?;
@@ -647,19 +665,16 @@ impl Env {
                 square_law,
             } => {
                 validate_binding_name(*line, symbol, "extension symbol")?;
-                if !self.interactive
-                    && (self.globals.contains_key(symbol) || self.extensions.contains_key(symbol))
-                {
-                    return Err(LangError::at(
-                        *line,
-                        format!("Symbol \"{symbol}\" is already defined."),
-                    ));
-                }
                 if self.used_grains.contains(symbol) {
+                    let reset_hint = if self.interactive {
+                        " Use `:reset` to start a fresh session."
+                    } else {
+                        ""
+                    };
                     return Err(LangError::at(
                         *line,
                         format!(
-                            "Cannot define algebraic extension \"{symbol}\" because \"{symbol}\" was already used as a grain earlier in this file or session."
+                            "Cannot define algebraic extension \"{symbol}\" because \"{symbol}\" was already used as a grain earlier in this file or session.{reset_hint}"
                         ),
                     ));
                 }
@@ -678,6 +693,28 @@ impl Env {
                 let k = parse_square_law(*line, square_law)?;
                 let ext = AlgebraicExt::generator(symbol, k)
                     .map_err(|e| LangError::at(*line, e.message))?;
+                if let Some(existing_law) = self.extensions.get(symbol) {
+                    if !self.interactive {
+                        return Err(LangError::at(
+                            *line,
+                            format!("Symbol \"{symbol}\" is already defined."),
+                        ));
+                    }
+                    if existing_law != &ext.square_law_display() {
+                        return Err(LangError::at(
+                            *line,
+                            format!(
+                                "Cannot redefine \"{symbol}\" with a different law ({symbol}^2 = {}); this session already defines {symbol}^2 = {existing_law}. Use `:reset` to start a fresh session.",
+                                ext.square_law_display()
+                            ),
+                        ));
+                    }
+                } else if !self.interactive && self.globals.contains_key(symbol) {
+                    return Err(LangError::at(
+                        *line,
+                        format!("Symbol \"{symbol}\" is already defined."),
+                    ));
+                }
                 self.has_run_arith = true;
                 self.extensions
                     .insert(symbol.clone(), ext.square_law_display());
@@ -784,15 +821,7 @@ impl Env {
                 factors,
             } => {
                 self.check_extension_grain_collision(*line, digits, factors)?;
-                let mut unit = Unit::bare();
-                for (name, exp) in factors {
-                    let single = Unit::of(name)
-                        .and_then(|u| u.pow(*exp))
-                        .map_err(|e| LangError::at(*line, e.message))?;
-                    unit = unit
-                        .pair(&single)
-                        .map_err(|e| LangError::at(*line, e.message))?;
-                }
+                let unit = build_grained_unit(*line, factors)?;
                 if let Some(table) = &self.grain_table {
                     table
                         .resolve_unit(&unit)
@@ -862,6 +891,12 @@ impl Env {
                 self.validate_fn_expr(fn_name, else_branch, scope)
             }
             ArithExpr::Call { line, name, args } => {
+                if name == "same_proportion" {
+                    return Err(LangError::at(
+                        *line,
+                        "`same_proportion(...)` is a condition, not an arithmetic value. Write `check same_proportion(a, b)` to verify it, or `if same_proportion(a, b) then ... else ...` to branch on it.",
+                    ));
+                }
                 if name == fn_name {
                     return Err(LangError::at(
                         *line,
@@ -898,12 +933,13 @@ impl Env {
                 Ok(())
             }
             ArithExpr::Repeat {
+                line,
                 times,
                 start,
                 var,
                 body,
-                ..
             } => {
+                validate_binding_name(*line, var, "loop variable name")?;
                 self.validate_fn_expr(fn_name, times, scope)?;
                 self.validate_fn_expr(fn_name, start, scope)?;
                 let mut inner_scope = scope.clone();
@@ -911,21 +947,35 @@ impl Env {
                 self.validate_fn_expr(fn_name, body, &inner_scope)
             }
             ArithExpr::Map {
-                list, var, body, ..
+                line,
+                list,
+                var,
+                body,
             } => {
+                validate_binding_name(*line, var, "element variable name")?;
                 self.validate_fn_expr(fn_name, list, scope)?;
                 let mut inner_scope = scope.clone();
                 inner_scope.insert(var.clone());
                 self.validate_fn_expr(fn_name, body, &inner_scope)
             }
             ArithExpr::Zip {
+                line,
                 left,
                 right,
                 left_var,
                 right_var,
                 body,
-                ..
             } => {
+                validate_binding_name(*line, left_var, "first zip variable")?;
+                validate_binding_name(*line, right_var, "second zip variable")?;
+                if left_var == right_var {
+                    return Err(LangError::at(
+                        *line,
+                        format!(
+                            "`zip` cannot use the same variable name \"{left_var}\" for both lists."
+                        ),
+                    ));
+                }
                 self.validate_fn_expr(fn_name, left, scope)?;
                 self.validate_fn_expr(fn_name, right, scope)?;
                 let mut inner_scope = scope.clone();
@@ -1071,7 +1121,10 @@ impl Env {
                     }
                     other => Err(LangError::at(
                         *line,
-                        format!("`combine` expects a ratio, but got ({other})."),
+                        format!(
+                            "`combine` expects a Ratio, but got {} ({other}). To combine a sum or compound expression, wrap it in parentheses: `combine (1/3 + 2/4)`.",
+                            other.kind_name()
+                        ),
                     )),
                 }
             }
@@ -1103,7 +1156,10 @@ impl Env {
                     }
                     other => Err(LangError::at(
                         *line,
-                        format!("`simplify` expects a ratio, but got ({other})."),
+                        format!(
+                            "`simplify` expects a Ratio, but got {} ({other}). To simplify a fraction or compound expression, wrap it in parentheses: `simplify (6/10)`.",
+                            other.kind_name()
+                        ),
                     )),
                 }
             }
@@ -1200,6 +1256,7 @@ impl Env {
         body: &ArithExpr,
         mut trace: Option<&mut Vec<String>>,
     ) -> LangResult<Value> {
+        validate_binding_name(line, var, "loop variable name")?;
         let t_val = self.eval_arith(times)?;
         let Value::Amount(t_amt) = t_val else {
             return Err(LangError::at(
@@ -1406,15 +1463,7 @@ impl Env {
     ) -> LangResult<Value> {
         self.check_extension_grain_collision(line, digits, factors)?;
         let count = Count::parse(digits).map_err(|e| LangError::at(line, e.message))?;
-        let mut unit = Unit::bare();
-        for (name, exp) in factors {
-            let single = Unit::of(name)
-                .and_then(|u| u.pow(*exp))
-                .map_err(|e| LangError::at(line, e.message))?;
-            unit = unit
-                .pair(&single)
-                .map_err(|e| LangError::at(line, e.message))?;
-        }
+        let unit = build_grained_unit(line, factors)?;
         if let Some(table) = &self.grain_table {
             let (base_unit, scale) = table
                 .resolve_unit(&unit)
@@ -1607,6 +1656,7 @@ impl Env {
         var: &str,
         body: &ArithExpr,
     ) -> LangResult<Value> {
+        validate_binding_name(line, var, "element variable name")?;
         let list_val = self.eval_arith(list)?;
         let Value::List(items) = list_val else {
             return Err(LangError::at(
@@ -1643,6 +1693,14 @@ impl Env {
         right_var: &str,
         body: &ArithExpr,
     ) -> LangResult<Value> {
+        validate_binding_name(line, left_var, "first zip variable")?;
+        validate_binding_name(line, right_var, "second zip variable")?;
+        if left_var == right_var {
+            return Err(LangError::at(
+                line,
+                format!("`zip` cannot use the same variable name \"{left_var}\" for both lists."),
+            ));
+        }
         let l_val = self.eval_arith(left)?;
         let r_val = self.eval_arith(right)?;
         let (Value::List(l_items), Value::List(r_items)) = (l_val, r_val) else {
@@ -1680,6 +1738,12 @@ impl Env {
     }
 
     fn eval_call(&mut self, line: usize, name: &str, args: &[ArithExpr]) -> LangResult<Value> {
+        if name == "same_proportion" {
+            return Err(LangError::at(
+                line,
+                "`same_proportion(...)` is a condition, not an arithmetic value. Write `check same_proportion(a, b)` to verify it, or `if same_proportion(a, b) then ... else ...` to branch on it.",
+            ));
+        }
         if self.call_stack.len() >= MAX_CALL_DEPTH {
             return Err(LangError::at(
                 line,
@@ -2141,7 +2205,10 @@ fn apply_combine(line: usize, val: Value) -> LangResult<Value> {
         Value::Ratio(r) => Ok(Value::Ratio(r.combine())),
         other => Err(LangError::at(
             line,
-            format!("`combine` expects a ratio, but got ({other})."),
+            format!(
+                "`combine` expects a Ratio, but got {} ({other}). To combine a sum or compound expression, wrap it in parentheses: `combine (1/3 + 2/4)`.",
+                other.kind_name()
+            ),
         )),
     }
 }
@@ -2151,7 +2218,10 @@ fn apply_simplify(line: usize, val: Value) -> LangResult<Value> {
         Value::Ratio(r) => Ok(Value::Ratio(r.simplify().0)),
         other => Err(LangError::at(
             line,
-            format!("`simplify` expects a ratio, but got ({other})."),
+            format!(
+                "`simplify` expects a Ratio, but got {} ({other}). To simplify a fraction or compound expression, wrap it in parentheses: `simplify (6/10)`.",
+                other.kind_name()
+            ),
         )),
     }
 }
@@ -2174,7 +2244,10 @@ fn apply_direction(line: usize, val: Value) -> LangResult<Value> {
         Value::Ratio(r) => Ok(Value::Direction(r.direction())),
         other => Err(LangError::at(
             line,
-            format!("`direction` expects a difference or ratio, but got ({other})."),
+            format!(
+                "`direction` expects a Difference or Ratio, but got {} ({other}). To inspect a difference or compound expression, wrap it in parentheses: `direction (4a - 5a)`.",
+                other.kind_name()
+            ),
         )),
     }
 }
@@ -2499,29 +2572,49 @@ fn eval_prop_of(line: usize, prop: &str, val: Value) -> LangResult<Value> {
         ("remainder", Value::Measurement(m)) => Ok(Value::Amount(m.remainder().clone())),
         ("base", Value::Extension(e)) => Ok(Value::Ratio(e.base().clone())),
         (sym, Value::Extension(e)) if e.symbol() == sym => Ok(Value::Ratio(e.coeff().clone())),
-        (p, v) => Err(LangError::at(line, format!("Cannot read `{p} of ({v})`."))),
+        (p, v) => Err(LangError::at(
+            line,
+            format!(
+                "Cannot read `{p} of` on {} ({v}). If applying `{p} of` to a compound expression, wrap it in parentheses (for example `sum of (0 to 4)` or `steps of (measure 47mm by 10mm)`).",
+                v.kind_name()
+            ),
+        )),
+    }
+}
+
+fn kind_mismatch_hint(left: &Value, right: &Value) -> String {
+    match (left, right) {
+        (Value::Extension(e), _) | (_, Value::Extension(e)) => format!(
+            " Compare against an extension value in `{}` (for example `... + 0 * {}`), or inspect `base of` / `{} of`.",
+            e.symbol(),
+            e.symbol(),
+            e.symbol(),
+        ),
+        (Value::Difference(_), Value::Amount(a)) | (Value::Amount(a), Value::Difference(_)) => {
+            let a_hint = fmt_amount_as_diff_hint(a);
+            format!(" Write `{a_hint}` for a signed Difference comparison.")
+        }
+        (Value::Ratio(_), Value::Amount(a)) | (Value::Amount(a), Value::Ratio(_)) => {
+            if a.single_term().is_some() {
+                format!(" Write `{a}/1` for an exact Ratio comparison.")
+            } else {
+                format!(" Write `({a})/1` for an exact Ratio comparison.")
+            }
+        }
+        (Value::Ratio(_), Value::Difference(d)) | (Value::Difference(d), Value::Ratio(_)) => {
+            if d.single_term().is_some() {
+                format!(" Write `{d}/1` for an exact Ratio comparison.")
+            } else {
+                format!(" Write `({d})/1` for an exact Ratio comparison.")
+            }
+        }
+        _ => String::new(),
     }
 }
 
 fn values_equal(line: usize, op: &str, left: &Value, right: &Value) -> LangResult<bool> {
     if core::mem::discriminant(left) != core::mem::discriminant(right) {
-        let hint = if let Value::Extension(e) = left {
-            format!(
-                " Compare against an extension value in `{}` (for example `... + 0 * {}`), or inspect `base of` / `{} of`.",
-                e.symbol(),
-                e.symbol(),
-                e.symbol(),
-            )
-        } else if let Value::Extension(e) = right {
-            format!(
-                " Compare against an extension value in `{}` (for example `... + 0 * {}`), or inspect `base of` / `{} of`.",
-                e.symbol(),
-                e.symbol(),
-                e.symbol(),
-            )
-        } else {
-            String::new()
-        };
+        let hint = kind_mismatch_hint(left, right);
         return Err(LangError::at(
             line,
             format!(
@@ -2628,15 +2721,47 @@ fn compare_values(line: usize, left: &Value, right: &Value) -> LangResult<Orderi
             Err(LangError::at(
                 line,
                 format!(
-                    "Cannot order non-negative Amount ({a}) against signed Difference ({d}); write `{a_hint}` for signed comparison."
+                    "Cannot order non-negative Amount ({a}) against signed Difference ({d}). Write `{a_hint}` for a signed Difference comparison."
                 ),
             ))
         }
-        (a, b) => Err(LangError::at(
-            line,
-            format!("Cannot order ({a}) and ({b})."),
-        )),
+        (a, b) => {
+            let hint = kind_mismatch_hint(a, b);
+            Err(LangError::at(
+                line,
+                format!(
+                    "Cannot order {} ({a}) and {} ({b}).{hint}",
+                    a.kind_name(),
+                    b.kind_name(),
+                ),
+            ))
+        }
     }
+}
+
+fn build_grained_unit(line: usize, factors: &[(String, u32)]) -> LangResult<Unit> {
+    if factors.is_empty() {
+        return Err(LangError::at(
+            line,
+            "Grained literal must contain at least one unit factor.",
+        ));
+    }
+    let mut unit = Unit::bare();
+    for (name, exp) in factors {
+        if *exp == 0 {
+            return Err(LangError::at(
+                line,
+                format!("Exponent on grain \"{name}\" must be at least 1."),
+            ));
+        }
+        let single = Unit::of(name)
+            .and_then(|u| u.pow(*exp))
+            .map_err(|e| LangError::at(line, e.message))?;
+        unit = unit
+            .pair(&single)
+            .map_err(|e| LangError::at(line, e.message))?;
+    }
+    Ok(unit)
 }
 
 fn format_traced_operand(val: &Value) -> String {

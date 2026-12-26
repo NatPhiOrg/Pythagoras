@@ -112,6 +112,7 @@ fn print_help(topic: Option<&str>) {
             println!();
             println!("REPL commands:");
             println!("  help <topic>   Show examples for a topic below");
+            println!("  :reset         Clear all session state and start fresh (works anywhere)");
             println!("  :abort         Cancel an unfinished multi-line (`...>`) block");
             println!("  quit / exit    Leave the session (works anywhere, even inside `...>`)");
             println!();
@@ -295,7 +296,7 @@ fn run_repl() -> ExitCode {
 
     println!("The Pythagoras Project (ptg) — interactive discrete math & proof session");
     println!(
-        "Type an expression, `help` (or `help proofs`), `:abort` to cancel a block, or `quit`."
+        "Type an expression, `help` (or `help proofs`), `:reset` to start fresh, `:abort` to cancel a block, or `quit`."
     );
     println!();
 
@@ -320,6 +321,17 @@ fn run_repl() -> ExitCode {
         let trimmed = line.trim();
         if trimmed == "quit" || trimmed == "exit" || trimmed == ":quit" {
             break;
+        }
+        if trimmed == ":reset" {
+            buffer.clear();
+            match session.reset() {
+                Ok(()) => println!("Session cleared."),
+                Err(e) => {
+                    eprintln!("Failed to reset session: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            continue;
         }
         if !buffer.is_empty() && trimmed == ":abort" {
             buffer.clear();
@@ -418,11 +430,31 @@ fn main() -> ExitCode {
                         }
                         return ExitCode::FAILURE;
                     }
-                    println!(
-                        "OK ({path}): {} check(s) passed, {} proof(s) verified. No contradictions detected.",
-                        report.checks_passed,
-                        report.proofs.len()
-                    );
+                    if cmd == "run" {
+                        if report.checks_passed == 0 && report.proofs.is_empty() {
+                            return ExitCode::SUCCESS;
+                        }
+                        if report.proofs.is_empty() {
+                            println!("OK ({path}): {} check(s) passed.", report.checks_passed);
+                        } else {
+                            println!(
+                                "OK ({path}): {} check(s) passed, {} proof(s) verified. No conflicts found within checked proofs.",
+                                report.checks_passed,
+                                report.proofs.len()
+                            );
+                        }
+                    } else if report.proofs.is_empty() {
+                        println!(
+                            "OK ({path}): {} check(s) passed, 0 proof(s) verified.",
+                            report.checks_passed
+                        );
+                    } else {
+                        println!(
+                            "OK ({path}): {} check(s) passed, {} proof(s) verified. No conflicts found within checked proofs.",
+                            report.checks_passed,
+                            report.proofs.len()
+                        );
+                    }
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
@@ -446,6 +478,16 @@ fn main() -> ExitCode {
             };
             match result {
                 Ok(formatted) => {
+                    if cmd == "compact" {
+                        if let Ok(report) = run_source(&source) {
+                            let conflicts = report.contradiction_count();
+                            if conflicts > 0 {
+                                eprintln!(
+                                    "WARNING ({path}): {conflicts} proof(s) contain a contradiction in their premises or space rules."
+                                );
+                            }
+                        }
+                    }
                     print!("{formatted}");
                     ExitCode::SUCCESS
                 }

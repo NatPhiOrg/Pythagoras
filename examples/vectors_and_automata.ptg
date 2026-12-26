@@ -11,10 +11,18 @@ grains
 # 1. Vector operations & dot product built up from simpler primitives (not baked into a kernel)
 let u = [1px, 2px, 3px]
 let v = [4px, 5px, 6px]
+
 let added = u + v
+added                               # [5px, 7px, 9px]
+check added == [5px, 7px, 9px]
+
 let shifted = map u with x -> x + 10px
+shifted                             # [11px, 12px, 13px]
+check shifted == [11px, 12px, 13px]
 
 define dot(a, b) = sum of (zip a, b with (x, y) -> x * y)
+dot(u, v)                           # 32px^2
+check dot(u, v) == 32px^2
 
 # Matrix-vector multiply built in one line on top of dot
 let matrix = [
@@ -23,6 +31,8 @@ let matrix = [
 ]
 define matvec(rows, vec) = map rows with row -> dot(row, vec)
 let mv = matvec(matrix, v)
+mv                                  # [16px^2, 21px^2]
+check mv == [16px^2, 21px^2]
 
 # 2. A cyclic 1D Cellular Automaton (XOR neighbor rule: next[i] = left XOR right)
 #    Notice how 0-based `indices of` + `remainder of (measure ...)` handles cyclic
@@ -38,22 +48,14 @@ define ca_step(cells)
 }
 
 let seed = [0, 0, 1, 0, 0]
-let after_1 = ca_step(seed)
-let after_2 = repeat 2 times from seed with state -> ca_step(state)
-
-show added
-show shifted
-show dot(u, v)
-show mv
-show seed
-show after_1
-show after_2
-
-check added == [5px, 7px, 9px]
-check shifted == [11px, 12px, 13px]
-check dot(u, v) == 32px^2
-check mv == [16px^2, 21px^2]
-check after_1 == [0, 1, 0, 1, 0]
-check after_2 == [1, 0, 0, 0, 1]
+seed
 check count of seed == 5
 check indices of seed == 0 to 4
+
+let after_1 = ca_step(seed)
+after_1                             # [0, 1, 0, 1, 0]
+check after_1 == [0, 1, 0, 1, 0]
+
+let after_2 = repeat 2 times from seed with state -> ca_step(state)
+after_2                             # [1, 0, 0, 0, 1]
+check after_2 == [1, 0, 0, 0, 1]

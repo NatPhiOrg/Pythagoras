@@ -21,7 +21,7 @@ fn all_example_ptg_files_run_and_verify_cleanly() {
 
     let arith_src = fs::read_to_string(examples_dir.join("grained_arithmetic.ptg")).unwrap();
     let arith_report = run_source(&arith_src).unwrap();
-    assert_eq!(arith_report.checks_passed, 8);
+    assert_eq!(arith_report.checks_passed, 10);
     assert_eq!(arith_report.outputs.first().map(String::as_str), Some("7a"));
     assert!(arith_report.outputs.iter().any(|l| l == "1a + 1b"));
     assert!(arith_report.outputs.iter().any(|l| l == "-1a"));
@@ -212,7 +212,7 @@ fn grains_block_catches_zero_typos_and_general_for_proofs_work() {
     assert!(arith_expanded.contains("#   step 5: 50000px"));
     assert!(arith_expanded.contains("# OK: 20 * 2 == 1 * 40 (both 40)"));
     let arith_rechecked = run_source(&arith_expanded).unwrap();
-    assert_eq!(arith_rechecked.checks_passed, 8);
+    assert_eq!(arith_rechecked.checks_passed, 10);
 }
 
 #[test]
@@ -2106,6 +2106,254 @@ fn bare_top_level_expressions_work_with_optional_show() {
     let cmp_hint = run_source("3a + 4a == 7a\n").unwrap_err().to_string();
     assert!(cmp_hint.contains("check"), "{cmp_hint}");
     assert!(run_source("3px + 4px\ngrains { base px }\n").is_err());
+}
+
+#[test]
+fn audit_review_validation_repl_reset_freeze_hints_and_cli_summaries() {
+    use pythagoras_lang::ast::{ArithExpr, Program, Stmt};
+    use pythagoras_lang::eval_program;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    // 1. Direct `eval_program` AST validation parity with the source parser.
+    let malformed_asts = [
+        // `map [2] with GRA -> GRA`
+        Program {
+            statements: vec![Stmt::Expr {
+                line: 1,
+                expr: ArithExpr::Map {
+                    line: 1,
+                    list: Box::new(ArithExpr::List {
+                        line: 1,
+                        items: vec![ArithExpr::Int {
+                            line: 1,
+                            digits: "2".into(),
+                        }],
+                    }),
+                    var: "GRA".into(),
+                    body: Box::new(ArithExpr::Var {
+                        line: 1,
+                        name: "GRA".into(),
+                    }),
+                },
+            }],
+        },
+        // `repeat 2 times from 1 with if -> if + 1`
+        Program {
+            statements: vec![Stmt::Expr {
+                line: 1,
+                expr: ArithExpr::Repeat {
+                    line: 1,
+                    times: Box::new(ArithExpr::Int {
+                        line: 1,
+                        digits: "2".into(),
+                    }),
+                    start: Box::new(ArithExpr::Int {
+                        line: 1,
+                        digits: "1".into(),
+                    }),
+                    var: "if".into(),
+                    body: Box::new(ArithExpr::Add {
+                        line: 1,
+                        left: Box::new(ArithExpr::Var {
+                            line: 1,
+                            name: "if".into(),
+                        }),
+                        right: Box::new(ArithExpr::Int {
+                            line: 1,
+                            digits: "1".into(),
+                        }),
+                    }),
+                },
+            }],
+        },
+        // `zip [2], [3] with (a, a) -> a`
+        Program {
+            statements: vec![Stmt::Expr {
+                line: 1,
+                expr: ArithExpr::Zip {
+                    line: 1,
+                    left: Box::new(ArithExpr::List {
+                        line: 1,
+                        items: vec![ArithExpr::Int {
+                            line: 1,
+                            digits: "2".into(),
+                        }],
+                    }),
+                    right: Box::new(ArithExpr::List {
+                        line: 1,
+                        items: vec![ArithExpr::Int {
+                            line: 1,
+                            digits: "3".into(),
+                        }],
+                    }),
+                    left_var: "a".into(),
+                    right_var: "a".into(),
+                    body: Box::new(ArithExpr::Var {
+                        line: 1,
+                        name: "a".into(),
+                    }),
+                },
+            }],
+        },
+        // `define f(x, x) = x`
+        Program {
+            statements: vec![Stmt::DefineFn {
+                line: 1,
+                name: "f".into(),
+                params: vec!["x".into(), "x".into()],
+                locals: Vec::new(),
+                body: ArithExpr::Var {
+                    line: 1,
+                    name: "x".into(),
+                },
+            }],
+        },
+        // Malformed Grained literal with exponent 0 (`1px^0`)
+        Program {
+            statements: vec![Stmt::Expr {
+                line: 1,
+                expr: ArithExpr::Grained {
+                    line: 1,
+                    digits: "1".into(),
+                    factors: vec![("px".into(), 0)],
+                },
+            }],
+        },
+        // Malformed Grained literal with empty factors
+        Program {
+            statements: vec![Stmt::Expr {
+                line: 1,
+                expr: ArithExpr::Grained {
+                    line: 1,
+                    digits: "1".into(),
+                    factors: Vec::new(),
+                },
+            }],
+        },
+        // Programmatic Call to `same_proportion`
+        Program {
+            statements: vec![Stmt::Expr {
+                line: 1,
+                expr: ArithExpr::Call {
+                    line: 1,
+                    name: "same_proportion".into(),
+                    args: vec![
+                        ArithExpr::Int {
+                            line: 1,
+                            digits: "1".into(),
+                        },
+                        ArithExpr::Int {
+                            line: 1,
+                            digits: "1".into(),
+                        },
+                    ],
+                },
+            }],
+        },
+    ];
+    for (idx, bad) in malformed_asts.iter().enumerate() {
+        assert!(
+            eval_program(bad).is_err(),
+            "expected direct eval_program to reject malformed AST #{idx}"
+        );
+    }
+
+    // 2. REPL freezes extension generator laws until `:reset`.
+    let mut sess = Session::new().unwrap();
+    sess.eval_input("define i as i^2 = -1").unwrap();
+    // Re-declaring the exact same law is idempotent; changing the law is rejected.
+    sess.eval_input("define i as i^2 = -1").unwrap();
+    let redef_err = sess
+        .eval_input("define i as i^2 = 1")
+        .unwrap_err()
+        .to_string();
+    assert!(redef_err.contains(":reset"), "{redef_err}");
+    assert!(redef_err.contains("i^2 = -1"), "{redef_err}");
+    sess.reset().unwrap();
+    sess.eval_input("define i as i^2 = 1").unwrap();
+    assert_eq!(sess.eval_input("i * i").unwrap(), vec!["= 1 + 0*i"]);
+
+    // 3. Dedicated `same_proportion`, prefix grouping, and consistent type-mismatch hints.
+    let sp_err = run_source("same_proportion(3/5, 9/15)\n")
+        .unwrap_err()
+        .to_string();
+    assert!(sp_err.contains("check same_proportion"), "{sp_err}");
+    assert!(
+        !sp_err.contains("Function \"same_proportion\" is not defined"),
+        "{sp_err}"
+    );
+
+    let simp_err = run_source("simplify 6/10\n").unwrap_err().to_string();
+    assert!(simp_err.contains("simplify (6/10)"), "{simp_err}");
+    let comb_err = run_source("combine 1/3 + 2/4\n").unwrap_err().to_string();
+    assert!(comb_err.contains("combine (1/3 + 2/4)"), "{comb_err}");
+    let dir_err = run_source("direction 4a - 5a\n").unwrap_err().to_string();
+    assert!(dir_err.contains("direction (4a - 5a)"), "{dir_err}");
+    let of_err = run_source("sum of 0 to 4\n").unwrap_err().to_string();
+    assert!(of_err.contains("sum of (0 to 4)"), "{of_err}");
+
+    let eq_diff_hint = run_source("check +4px == 4px\n").unwrap_err().to_string();
+    assert!(eq_diff_hint.contains("+4px"), "{eq_diff_hint}");
+    let eq_ratio_hint = run_source("check 8/1 == 8\n").unwrap_err().to_string();
+    assert!(eq_ratio_hint.contains("8/1"), "{eq_ratio_hint}");
+    let ord_ratio_hint = run_source("check 8/1 < 9\n").unwrap_err().to_string();
+    assert!(ord_ratio_hint.contains("9/1"), "{ord_ratio_hint}");
+
+    // 4. CLI `:reset` in REPL, quieter `ptg run`, and scoped contradiction wording.
+    let bin = env!("CARGO_BIN_EXE_ptg");
+    let mut repl = Command::new(bin)
+        .arg("repl")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = repl.stdin.take().unwrap();
+        stdin
+            .write_all(
+                b"3a + 4a\n:reset\ngrains {\n  base px\n  1mm = 1000px\n}\n1mm + 5px\nquit\n",
+            )
+            .unwrap();
+    }
+    let repl_out = repl.wait_with_output().unwrap();
+    let repl_stdout = String::from_utf8(repl_out.stdout).unwrap();
+    let repl_stderr = String::from_utf8(repl_out.stderr).unwrap();
+    assert!(repl_out.status.success(), "stderr: {repl_stderr}");
+    assert!(repl_stderr.is_empty(), "stderr: {repl_stderr}");
+    assert!(repl_stdout.contains("Session cleared."), "{repl_stdout}");
+    assert!(repl_stdout.contains("= 1005px"), "{repl_stdout}");
+
+    // Pure calculation file: `ptg run` prints only results (no `OK (...): 0 check(s)...` noise).
+    let tmp = std::env::temp_dir();
+    let calc_path = tmp.join(format!("ptg_calc_only_{}.ptg", std::process::id()));
+    fs::write(&calc_path, "3a + 4a\n").unwrap();
+    let calc_run = Command::new(bin)
+        .args(["run", calc_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = fs::remove_file(&calc_path);
+    assert!(calc_run.status.success());
+    assert_eq!(String::from_utf8(calc_run.stdout).unwrap(), "7a\n");
+
+    // Contradictory proof in `ptg compact`: stdout stays clean `.ptg`, stderr emits warning.
+    let bad_proof_path = tmp.join(format!("ptg_conflict_{}.ptg", std::process::id()));
+    fs::write(
+        &bad_proof_path,
+        "space \"Bad\" starts with \"GRA\" {\n  rule oops: 0 = 1\n}\nprove (contradiction) in \"Bad\" {\n  1. 0 = 1 by oops\n  2. 0 != 1 by zero_isnt_one\n  3. contradiction by conflict on lines 1, 2\n  Conclusion: from 3\n}\n",
+    )
+    .unwrap();
+    let cmp_out = Command::new(bin)
+        .args(["compact", bad_proof_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = fs::remove_file(&bad_proof_path);
+    assert!(cmp_out.status.success());
+    let cmp_stderr = String::from_utf8(cmp_out.stderr).unwrap();
+    assert!(cmp_stderr.contains("WARNING"), "{cmp_stderr}");
+    let cmp_stdout = String::from_utf8(cmp_out.stdout).unwrap();
+    assert!(run_source(&cmp_stdout).unwrap().contradiction_count() == 1);
 }
 
 #[test]
