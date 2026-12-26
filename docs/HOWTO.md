@@ -171,6 +171,8 @@ check 1cm == 10mm
 
 ## 4. Ratios & Scale-Invariance
 
+*(In `ptg>`, type `:reset` before running this section if you ran the `grains { ... }` example above, so `x`, `y`, and `q` work as standalone grains.)*
+
 Suppose you drive through 5 stoplights and hit 3 greens (`3/5`). That record does not tell you that 15 stoplights will give 9 greens (`9/15`), and seeing `6/10` does not mean each group of 5 had 3 greens. Treating `3/5`, `6/10`, and `9/15` as automatically interchangeable relies on a **scale-invariance assumption**.
 
 Because Pythagoras keeps assumptions explicit, it never silently scales ratios **up** (`1/3 + 2/4` stays `1/3 + 2/4`), never silently reduces them **down** (`6/10` stays `6/10`), never silently cancels units (`20mm/40mm` stays `20mm/40mm`), and never adds a fake `/1` to plain quantities sitting next to a ratio (`33x + 14y + 33/4q` stays `33x + 14y + 33/4q`).
@@ -259,14 +261,14 @@ inv(2 + dx)                   # 1/2 - 1/4*dx  (exact slope -1/x^2 at x = 2)
 
 ---
 
-## 6. Exact `√2`, `i`, and Rational Squares
+## 6. Exact `√2`, `i`, and Roots of Rationals
 
 *(In `ptg>`, type `:reset` before running this section if you already used `t`, `i`, or `k` as grains earlier.)*
 
 The exact same 2-slot paired-number rule (`define <sym> as <sym>^2 = <k>`) works for any integer or rational `k`:
 - **`t^2 = 2`** gives exact arithmetic with `√2` (as a formal root, without picking a `+` or `-` sign and without infinite decimals).
 - **`i^2 = -1`** gives exact rational complex arithmetic.
-- **`k^2 = 3/4`** gives exact rational square roots (such as the altitude of a unit equilateral triangle).
+- **`k^2 = 3/4`** defines `k` as an exact root of the rational `3/4` (`k^2` is rational while `k` itself is irrational — such as the altitude of a unit equilateral triangle).
 
 Remember: paired-number symbols are **not** measurement grains, so always write explicit `*` (`2 * i`, `1 / (2 * k)`), never glued `2i` or `2k`.
 
@@ -280,7 +282,7 @@ z                                  # 11 - 10*i
 base of z                          # 11/1
 i of z                             # -10/1
 
-define k as k^2 = 3/4              # exact rational square
+define k as k^2 = 3/4              # exact root of 3/4
 k * k                              # 3/4 + 0*k
 1 / (1/2 + k)                      # -1 + 2*k
 ```

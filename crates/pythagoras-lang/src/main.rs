@@ -5,7 +5,8 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
-use pythagoras_lang::{compact_source, expand_source, run_source, Session};
+use pythagoras_lang::lexer::{lex, TokenKind};
+use pythagoras_lang::{compact_source_with_conflicts, expand_source, run_source, Session};
 
 fn print_usage() {
     println!("ptg — The Pythagoras Project (Layers 0–2)");
@@ -19,7 +20,8 @@ fn print_usage() {
         "  ptg expand <file.ptg>   Verify and print human-readable expanded code/proofs + glossary"
     );
     println!("  ptg compact <file.ptg>  Verify and print terse machine-compact code/proofs");
-    println!("  ptg --help              Show this help message");
+    println!("  ptg --version (-V)      Show the ptg version");
+    println!("  ptg --help (-h)         Show this help message");
     println!();
     println!(
         "Inside `ptg>`, type `help` or `help <topic>` (grains, ratios, calculus, algebra, lists, proofs, spaces)."
@@ -95,10 +97,18 @@ fn needs_more_input(buffer: &str) -> bool {
         return false;
     }
     let first = first_line_without_comment(buffer);
-    first == "grains"
-        || first.starts_with("space ")
-        || first.starts_with("prove ")
-        || (first.starts_with("define ") && first.contains('(') && !first.contains('='))
+    let Ok(tokens) = lex(first) else {
+        return false;
+    };
+    match tokens.first().map(|t| &t.kind) {
+        Some(TokenKind::Word(w)) if w == "grains" || w == "space" || w == "prove" => true,
+        Some(TokenKind::Word(w)) if w == "define" => {
+            let has_lparen = tokens.iter().any(|t| matches!(t.kind, TokenKind::LParen));
+            let has_eq = tokens.iter().any(|t| matches!(t.kind, TokenKind::Eq));
+            has_lparen && !has_eq
+        }
+        _ => false,
+    }
 }
 
 fn print_help(topic: Option<&str>) {
@@ -339,9 +349,13 @@ fn run_repl() -> ExitCode {
             }
             continue;
         }
-        if !buffer.is_empty() && trimmed == ":abort" {
-            buffer.clear();
-            println!("Cancelled multi-line block.");
+        if trimmed == ":abort" {
+            if buffer.is_empty() {
+                println!("Nothing to cancel (no multi-line block in progress).");
+            } else {
+                buffer.clear();
+                println!("Cancelled multi-line block.");
+            }
             continue;
         }
         if buffer.is_empty() {
@@ -477,29 +491,32 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let result = if cmd == "expand" {
-                expand_source(&source)
-            } else {
-                compact_source(&source)
-            };
-            match result {
-                Ok(formatted) => {
-                    if cmd == "compact" {
-                        if let Ok(report) = run_source(&source) {
-                            let conflicts = report.contradiction_count();
-                            if conflicts > 0 {
-                                eprintln!(
-                                    "WARNING ({path}): {conflicts} proof(s) contain a contradiction in their premises or space rules."
-                                );
-                            }
-                        }
+            if cmd == "expand" {
+                match expand_source(&source) {
+                    Ok(formatted) => {
+                        print!("{formatted}");
+                        ExitCode::SUCCESS
                     }
-                    print!("{formatted}");
-                    ExitCode::SUCCESS
+                    Err(e) => {
+                        eprintln!("Error in \"{path}\": {e}");
+                        ExitCode::FAILURE
+                    }
                 }
-                Err(e) => {
-                    eprintln!("Error in \"{path}\": {e}");
-                    ExitCode::FAILURE
+            } else {
+                match compact_source_with_conflicts(&source) {
+                    Ok((formatted, conflicts)) => {
+                        if conflicts > 0 {
+                            eprintln!(
+                                "WARNING ({path}): {conflicts} proof(s) contain a contradiction in their premises or space rules."
+                            );
+                        }
+                        print!("{formatted}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("Error in \"{path}\": {e}");
+                        ExitCode::FAILURE
+                    }
                 }
             }
         }

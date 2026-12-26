@@ -370,6 +370,10 @@ impl Env {
                             &mut new_grains,
                         )?;
                     }
+                    for cond in conditions {
+                        validate_space_claim_notation(*line, &space, cond)?;
+                    }
+                    validate_space_claim_notation(*line, &space, conclusion)?;
                     let core_conds: Vec<Claim> =
                         conditions.iter().map(|c| lower_claim(c, vars)).collect();
                     let core_concl = lower_claim(conclusion, vars);
@@ -460,6 +464,16 @@ impl Env {
             }
         }
 
+        for goal in &decl.goals {
+            validate_proof_claim_notation(decl.line, &working_space, goal)?;
+        }
+        validate_steps_notation(&decl.steps, &working_space)?;
+        for item in &decl.conclusions {
+            if let Some(claim) = &item.claim {
+                validate_proof_claim_notation(item.line, &working_space, claim)?;
+            }
+        }
+
         let title = decl
             .goals
             .iter()
@@ -491,10 +505,13 @@ impl Env {
             verify_proof_with_external(&working_space, &script)
         };
         let verified = verify_res.map_err(|e| {
-            let line = e
-                .step
-                .and_then(|s| decl.steps.get(s.saturating_sub(1)))
-                .map_or(decl.line, |ns| ns.line);
+            let line = if !e.step_path.is_empty() {
+                resolve_step_path_line(&decl.steps, &e.step_path).unwrap_or(decl.line)
+            } else {
+                e.step
+                    .and_then(|s| decl.steps.get(s.saturating_sub(1)))
+                    .map_or(decl.line, |ns| ns.line)
+            };
             LangError::at(line, e.to_string())
         })?;
         verify_written_claims(&working_space, &decl.vars, &decl.steps, verified.steps())?;
@@ -557,6 +574,143 @@ impl Env {
         });
         Ok(())
     }
+}
+
+fn resolve_step_path_line(steps: &[NumberedStep], path: &[usize]) -> Option<usize> {
+    let (&first, rest) = path.split_first()?;
+    let step = steps.get(first.checked_sub(1)?)?;
+    if rest.is_empty() {
+        return Some(step.line);
+    }
+    if let ProofReason::Contradiction { steps: sub, .. } = &step.reason {
+        if let Some(inner_line) = resolve_step_path_line(sub, rest) {
+            return Some(inner_line);
+        }
+    }
+    Some(step.line)
+}
+
+fn validate_space_expr_notation(line: usize, space: &Space, expr: &SpaceExpr) -> LangResult<()> {
+    match expr {
+        SpaceExpr::Atom(_) => Ok(()),
+        SpaceExpr::Prefix { op, arg } => {
+            if let Some(decl) = space.op(op) {
+                if decl.notation != Notation::Prefix {
+                    let style = match decl.notation {
+                        Notation::Call => format!("`op call` — write `{op}(...)`"),
+                        Notation::Infix => format!("`op infix` — write `... {op} ...`"),
+                        Notation::Prefix => String::new(),
+                    };
+                    return Err(LangError::at(
+                        line,
+                        format!(
+                            "Operation \"{op}\" in space \"{}\" was declared as {style}, not prefix `{op} ...`.",
+                            space.name()
+                        ),
+                    ));
+                }
+            }
+            validate_space_expr_notation(line, space, arg)
+        }
+        SpaceExpr::Infix { op, left, right } => {
+            if let Some(decl) = space.op(op) {
+                if decl.notation != Notation::Infix {
+                    let style = match decl.notation {
+                        Notation::Call => format!("`op call` — write `{op}(...)`"),
+                        Notation::Prefix => {
+                            format!("`op prefix` — write `{op}(...)` or `{op} ...`")
+                        }
+                        Notation::Infix => String::new(),
+                    };
+                    return Err(LangError::at(
+                        line,
+                        format!(
+                            "Operation \"{op}\" in space \"{}\" was declared as {style}, not infix `... {op} ...`.",
+                            space.name()
+                        ),
+                    ));
+                }
+            }
+            validate_space_expr_notation(line, space, left)?;
+            validate_space_expr_notation(line, space, right)
+        }
+        SpaceExpr::Call { op, args } => {
+            if let Some(decl) = space.op(op) {
+                let word_prefix_ok = decl.notation == Notation::Prefix
+                    && op
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+                if decl.notation != Notation::Call && !word_prefix_ok {
+                    let style = match decl.notation {
+                        Notation::Infix => format!("`op infix` — write `... {op} ...`"),
+                        Notation::Prefix => format!("`op prefix` — write `{op} ...`"),
+                        Notation::Call => String::new(),
+                    };
+                    return Err(LangError::at(
+                        line,
+                        format!(
+                            "Operation \"{op}\" in space \"{}\" was declared as {style}, not call `{op}(...)`.",
+                            space.name()
+                        ),
+                    ));
+                }
+            }
+            for arg in args {
+                validate_space_expr_notation(line, space, arg)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn validate_space_claim_notation(line: usize, space: &Space, claim: &SpaceClaim) -> LangResult<()> {
+    match claim {
+        SpaceClaim::Equal(l, r) | SpaceClaim::Distinct(l, r) => {
+            validate_space_expr_notation(line, space, l)?;
+            validate_space_expr_notation(line, space, r)
+        }
+    }
+}
+
+fn validate_proof_claim_notation(line: usize, space: &Space, claim: &ProofClaim) -> LangResult<()> {
+    match claim {
+        ProofClaim::Equal(l, r)
+        | ProofClaim::Distinct(l, r)
+        | ProofClaim::SameStructure(l, r)
+        | ProofClaim::DifferentStructure(l, r) => {
+            validate_space_expr_notation(line, space, l)?;
+            validate_space_expr_notation(line, space, r)
+        }
+        ProofClaim::Contradiction => Ok(()),
+    }
+}
+
+fn validate_steps_notation(steps: &[NumberedStep], space: &Space) -> LangResult<()> {
+    for step in steps {
+        if let Some(claim) = &step.claim {
+            validate_proof_claim_notation(step.line, space, claim)?;
+        }
+        match &step.reason {
+            ProofReason::Same(Some(e)) => validate_space_expr_notation(step.line, space, e)?,
+            ProofReason::ByRule { bindings, .. } => {
+                for e in bindings.values() {
+                    validate_space_expr_notation(step.line, space, e)?;
+                }
+            }
+            ProofReason::Contradiction {
+                assumption_left,
+                assumption_right,
+                steps: sub,
+            } => {
+                validate_space_expr_notation(step.line, space, assumption_left)?;
+                validate_space_expr_notation(step.line, space, assumption_right)?;
+                validate_steps_notation(sub, space)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn validate_step_numbers(steps: &[NumberedStep]) -> LangResult<()> {
@@ -733,10 +887,7 @@ fn register_space_expr_literals(
         SpaceExpr::Atom(name) => {
             if !vars.contains_key(name) && is_amount_literal_token(name) {
                 parse_amount_literal(line, name, grain_table, extensions, used_grains)?;
-                if space.has_symbol(name) {
-                    let kind = space
-                        .check_expr(&Expression::symbol(name), &BTreeMap::new())
-                        .map_err(|e| LangError::at(line, e.message))?;
+                if let Some(kind) = space.symbol_kind(name) {
                     if kind != "Amount" {
                         return Err(LangError::at(
                             line,

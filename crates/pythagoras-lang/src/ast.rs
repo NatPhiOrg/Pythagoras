@@ -359,13 +359,13 @@ pub struct SpaceDecl {
     pub line: usize,
     /// Space name.
     pub name: String,
-    /// Optional parent space name (`extends "..."`).
+    /// Optional parent space name (`starts with "..."`).
     pub extends: Option<String>,
-    /// Declarations inside `[ ... ]`.
+    /// Declarations inside `{ ... }`.
     pub items: Vec<SpaceItem>,
 }
 
-/// One declaration inside `space "Name" [ ... ]`.
+/// One declaration inside `space "Name" { ... }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpaceItem {
     /// `kind Path, Effect`
@@ -375,7 +375,7 @@ pub enum SpaceItem {
         /// Kind names.
         names: Vec<String>,
     },
-    /// `symbol flip_A, flip_B : Path`
+    /// `symbols: flip_A, flip_B : Path`
     Symbols {
         /// 1-based source line.
         line: usize,
@@ -584,7 +584,7 @@ pub enum ProofReason {
     Arithmetic,
     /// `by conflict <equal_ref>, <distinct_ref>` (non-contradiction)
     Conflict(StepRef, StepRef),
-    /// `by contradiction assuming <left> = <right> [ 1. ... ]`
+    /// `by contradiction assuming <left> = <right> { 1. ... }`
     Contradiction {
         /// The starting assumption (`left = right`) negated from the goal `left != right`.
         assumption_left: SpaceExpr,

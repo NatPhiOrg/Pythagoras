@@ -139,6 +139,36 @@ fn pow_by_squaring<T: Clone>(
     Ok(acc.unwrap_or_else(|| initial.clone()))
 }
 
+/// Compute `base^exp` (`exp >= 1`) bounded by [`MAX_POW_BITS`], used by unit conversion
+/// in [`crate::grain::GrainTable::resolve_unit`].
+pub(crate) fn pow_count_bounded(base: &Count, exp: u32) -> ArithResult<Count> {
+    if exp == 0 {
+        return Err(pow_zero_error());
+    }
+    if base.is_one() {
+        return Ok(Count::one());
+    }
+    if exp > 1 {
+        check_pow_initial_bits(base.bit_len(), exp)?;
+    }
+    pow_by_squaring(base, exp, true, 0, Count::bit_len, |a, b| Ok(a.mul(b)))
+}
+
+/// Multiply two [`Count`] scale factors while enforcing [`MAX_POW_BITS`] before and after
+/// the product (preventing combined factor blowups such as `1mm^3600·cm^2700`).
+pub(crate) fn mul_count_bounded(lhs: &Count, rhs: &Count) -> ArithResult<Count> {
+    let ab = lhs.bit_len();
+    let bb = rhs.bit_len();
+    if ab >= 2 && bb >= 2 && ab.saturating_add(bb).saturating_sub(1) > MAX_POW_BITS {
+        return Err(pow_bits_error());
+    }
+    let prod = lhs.mul(rhs);
+    if prod.bit_len() > MAX_POW_BITS {
+        return Err(pow_bits_error());
+    }
+    Ok(prod)
+}
+
 fn amount_pair_bounded(lhs: &Amount, rhs: &Amount) -> ArithResult<Amount> {
     check_pow_term_ops(lhs.terms().len(), rhs.terms().len())?;
     let mut terms: BTreeMap<Unit, Count> = BTreeMap::new();
@@ -295,13 +325,20 @@ impl AlgebraicExt {
     ///
     /// Rejects `exp == 0` and enforces `MAX_POW_BITS`.
     pub fn pow(&self, exp: u32) -> ArithResult<Self> {
-        pow_by_squaring(
-            self,
-            exp,
-            false,
-            ratio_max_bits(self.square_law()),
-            ext_max_bits,
-            Self::mul,
-        )
+        if exp == 0 {
+            return Err(pow_zero_error());
+        }
+        if exp == 1 {
+            return Ok(self.clone());
+        }
+        if self.base().is_zero() && self.square_law().is_zero() {
+            return self.lift_ratio(Ratio::new(0i64, 1i64)?);
+        }
+        let extra_law_bits = if self.square_law().is_zero() {
+            0
+        } else {
+            ratio_max_bits(self.square_law())
+        };
+        pow_by_squaring(self, exp, false, extra_law_bits, ext_max_bits, Self::mul)
     }
 }

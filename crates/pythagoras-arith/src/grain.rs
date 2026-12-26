@@ -218,7 +218,7 @@ impl GrainTable {
             name.to_string(),
             UnitDef {
                 base_grain: parent.base_grain,
-                to_base: factor.mul(&parent.to_base),
+                to_base: crate::pow::mul_count_bounded(&factor, &parent.to_base)?,
             },
         );
         Ok(())
@@ -236,13 +236,21 @@ impl GrainTable {
     }
 
     /// Resolve a compound [`Unit`] down to its base-grain unit and exact scale factor.
+    ///
+    /// Enforces [`crate::MAX_POW_BITS`] on each unit power and on the combined scale product
+    /// so glued powered literals like `1mm^7000` or `1mm^3600·cm^2700` fail cleanly rather
+    /// than allocating runaway integers. Scale-1 base/alias units impose no bit growth.
     pub fn resolve_unit(&self, unit: &Unit) -> ArithResult<(Unit, Count)> {
+        use crate::pow::{mul_count_bounded, pow_count_bounded};
         let mut base_unit = Unit::bare();
         let mut scale = Count::one();
         for (name, &exp) in unit.factors() {
             let (base_name, mult) = self.resolve_grain(name)?;
             base_unit = base_unit.pair(&Unit::of(&base_name)?.pow(exp)?)?;
-            scale = scale.mul(&mult.pow(exp));
+            if !mult.is_one() {
+                let factor_scale = pow_count_bounded(&mult, exp)?;
+                scale = mul_count_bounded(&scale, &factor_scale)?;
+            }
         }
         Ok((base_unit, scale))
     }

@@ -29,9 +29,18 @@ pub fn expand_source(source: &str) -> LangResult<String> {
 /// Verify `source` and return the terse (compact) `.ptg` version with redundant
 /// per-step claims and inline notes removed. The output remains a valid, checkable `.ptg` file.
 pub fn compact_source(source: &str) -> LangResult<String> {
+    Ok(compact_source_with_conflicts(source)?.0)
+}
+
+/// Verify `source` once and return both the compact `.ptg` output and the number of
+/// proofs that contained a contradiction alert (so callers such as `ptg compact` do not
+/// need to re-execute the program to warn on stderr).
+pub fn compact_source_with_conflicts(source: &str) -> LangResult<(String, usize)> {
     let program = parse(source)?;
     let report = eval_program(&program)?;
-    Ok(render_program(&program, &report.proofs, &[], false))
+    let conflicts = report.contradiction_count();
+    let formatted = render_program(&program, &report.proofs, &[], false);
+    Ok((formatted, conflicts))
 }
 
 fn render_program(
@@ -371,13 +380,17 @@ fn fmt_steps(
 ) {
     let pad = " ".repeat(indent);
 
-    // Pre-compute alignment width for clean two-column expanded proofs.
+    // Pre-compute alignment width for clean two-column expanded proofs, capped so one
+    // unusually long claim never pushes every other step far off to the right.
+    const MAX_ALIGN_WIDTH: usize = 80;
     let mut rendered_claims: Vec<String> = Vec::with_capacity(ast_steps.len());
     let mut max_claim_width = 0usize;
     if expanded {
         for (ast, ver) in ast_steps.iter().zip(verified_steps.iter()) {
             let claim_str = fmt_fact_as_claim(space, ver.fact());
-            if !matches!(ast.reason, ProofReason::Contradiction { .. }) {
+            if !matches!(ast.reason, ProofReason::Contradiction { .. })
+                && claim_str.len() <= MAX_ALIGN_WIDTH
+            {
                 max_claim_width = max_claim_width.max(claim_str.len());
             }
             rendered_claims.push(claim_str);
@@ -719,9 +732,7 @@ fn append_glossary(decl: &ProofDecl, verified: &VerifiedProof, out: &mut Vec<Str
     if !usage.symbols.is_empty() {
         let mut by_kind: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for sym in &usage.symbols {
-            let kind = space
-                .check_expr(&Expression::symbol(sym), &BTreeMap::new())
-                .unwrap_or_else(|_| "?".to_string());
+            let kind = space.symbol_kind(sym).unwrap_or("?").to_string();
             by_kind.entry(kind).or_default().push(sym.clone());
         }
         out.push("#   symbols:".to_string());

@@ -1197,6 +1197,37 @@ fn external_premises_are_type_checked_tracked_and_isolated_from_assumptions() {
 }
 
 #[test]
+fn subproof_error_paths_and_symbol_kind() {
+    let mut s = Space::new("SubproofTest");
+    s.add_kind("T").unwrap();
+    s.add_symbol("a", "T").unwrap();
+    s.add_symbol("b", "T").unwrap();
+
+    // Space::symbol_kind returns declared kinds directly.
+    assert_eq!(s.symbol_kind("a"), Some("T"));
+    assert_eq!(s.symbol_kind("missing"), None);
+
+    // Nested ProveDistinct error preserves full step_path [1, 2] and formats `Step 1.2:`.
+    let mut nested = ProofScript::new("Nested error");
+    nested.push(Step::ProveDistinct {
+        left: Expression::symbol("a"),
+        right: Expression::symbol("b"),
+        steps: vec![
+            Step::Same(Expression::symbol("a")),
+            Step::ByRule {
+                rule: "bogus_rule".into(),
+                bindings: BTreeMap::new(),
+                because_of: vec![],
+            },
+        ],
+    });
+    let err = verify_proof(&s, &nested).unwrap_err();
+    assert_eq!(err.step, Some(1));
+    assert_eq!(err.step_path, vec![1, 2]);
+    assert!(err.to_string().starts_with("Step 1.2:"), "{err}");
+}
+
+#[test]
 fn core_source_contains_zero_float_types() {
     let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in std::fs::read_dir(&src_dir).unwrap() {

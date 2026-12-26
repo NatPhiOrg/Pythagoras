@@ -233,6 +233,11 @@ impl Space {
         self.symbols.contains_key(name)
     }
 
+    /// Look up the declared kind of a concrete symbol by name.
+    pub fn symbol_kind(&self, name: &str) -> Option<&str> {
+        self.symbols.get(name).map(String::as_str)
+    }
+
     /// Declare an operation with typed inputs, typed output, and display notation.
     pub fn add_op(
         &mut self,

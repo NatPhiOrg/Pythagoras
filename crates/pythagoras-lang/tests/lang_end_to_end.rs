@@ -2559,6 +2559,77 @@ fn exponentiation_precedence_stored_equality_limits_and_layer_zero_isolation() {
 }
 
 #[test]
+fn unit_scale_bounds_nilpotent_pow_subproof_lines_notation_and_cli() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    // 1. Glued unit exponents & compound unit products respect MAX_POW_BITS everywhere
+    // (direct calculation, unused define, and proof literals), while base units stay uncapped.
+    assert!(run_source("grains {\n  base px\n  1mm = 1000px\n}\n1px^7000\n").is_ok());
+    for over_unit in [
+        "grains {\n  base px\n  1mm = 1000px\n}\n1mm^7000\n",
+        "grains {\n  base px\n  1mm = 1000px\n  1cm = 10mm\n}\n1mm^3600·cm^2700\n",
+        "grains {\n  base px\n  1mm = 1000px\n}\ndefine f(x) = 1mm^100000000\n",
+        "grains {\n  base px\n  1mm = 1000px\n}\n0mm^7000\n",
+        "grains {\n  base px\n  1mm = 1000px\n}\nprove (1mm^7000 = 1mm^7000) in \"RZA\" {\n  1. 1mm^7000 = 1mm^7000 by arithmetic\n  Conclusion: from 1\n}\n",
+    ] {
+        let err = run_source(over_unit).unwrap_err().to_string();
+        assert!(err.contains("65536"), "expected unit bit limit: {err}");
+    }
+
+    // 2. Nilpotent `dx^2 = 0` power matches `z * z` cleanly at 65,536 bits.
+    let nilp = "define dx as dx^2 = 0\nlet z = 2^65535 * dx\ncheck z * z == 0 + 0 * dx\ncheck z^2 == 0 + 0 * dx\n";
+    assert_eq!(run_source(nilp).unwrap().checks_passed, 2);
+
+    // 3. Nested contradiction subproof error reports inner `.ptg` line and `Step 1.2:`.
+    let inner_err_src = "space \"S\" {\n  kind T\n  symbols:\n    a, b : T\n}\nprove (a != b) in \"S\" {\n  1. a != b by contradiction assuming a = b {\n    1. a = a by same\n    2. a = b by bogus_rule\n  }\n  Conclusion: from 1\n}\n";
+    let inner_err = run_source(inner_err_src).unwrap_err();
+    assert_eq!(inner_err.line, Some(9), "{inner_err}");
+    assert!(inner_err.to_string().contains("Step 1.2:"), "{inner_err}");
+
+    // 4. Space operation Notation is enforced at call sites while preserving word-prefix `neg(a)`.
+    let bad_call_as_infix = "space \"S\" {\n  kind T\n  symbols:\n    a, b : T\n  op call f : (T, T) -> T\n  rule r: (a f b) = f(a, b)\n}\n";
+    assert!(run_source(bad_call_as_infix)
+        .unwrap_err()
+        .to_string()
+        .contains("op call"));
+    let bad_infix_as_call = "space \"S\" {\n  kind T\n  symbols:\n    a, b : T\n  op infix plus : (T, T) -> T\n  rule r: plus(a, b) = (a plus b)\n}\n";
+    assert!(run_source(bad_infix_as_call)
+        .unwrap_err()
+        .to_string()
+        .contains("op infix"));
+
+    // 5. CLI `--help` lists `--version`, idle `:abort` is handled cleanly, and `prove(...)` without space opens multiline.
+    let bin = env!("CARGO_BIN_EXE_ptg");
+    let help_out = Command::new(bin).arg("--help").output().unwrap();
+    assert!(help_out.status.success());
+    assert!(String::from_utf8(help_out.stdout)
+        .unwrap()
+        .contains("--version"));
+
+    let mut repl = Command::new(bin)
+        .arg("repl")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = repl.stdin.take().unwrap();
+        stdin
+            .write_all(b":abort\nprove(1 = 1) in \"GRA\"\n{\n  1. 1 = 1 by same\n  Conclusion: from 1\n}\nquit\n")
+            .unwrap();
+    }
+    let repl_out = repl.wait_with_output().unwrap();
+    let repl_stdout = String::from_utf8(repl_out.stdout).unwrap();
+    let repl_stderr = String::from_utf8(repl_out.stderr).unwrap();
+    assert!(repl_out.status.success(), "stderr: {repl_stderr}");
+    assert!(repl_stderr.is_empty(), "stderr: {repl_stderr}");
+    assert!(repl_stdout.contains("Nothing to cancel"), "{repl_stdout}");
+    assert!(repl_stdout.contains("proof \"(1 = 1)\""), "{repl_stdout}");
+}
+
+#[test]
 fn lang_source_contains_zero_float_types() {
     let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in fs::read_dir(&src_dir).unwrap() {

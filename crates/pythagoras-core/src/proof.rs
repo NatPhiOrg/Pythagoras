@@ -1274,7 +1274,7 @@ fn verify_steps(
                     Some(&temp_assumption),
                     external_premises,
                 )
-                .map_err(|e| e.at_step(step_num))?;
+                .map_err(|e| e.with_outer_step(step_num))?;
                 let mut combined = Vec::with_capacity(derived.len().saturating_add(1));
                 combined.push(temp_assumption);
                 combined.extend(derived);

@@ -16,6 +16,6 @@ pub mod proof_bridge;
 pub use builtin_spaces::{grained_arithmetic_space, recorded_zero_arithmetic_space};
 pub use error::{LangError, LangResult};
 pub use eval::{eval_program, run_source, RunReport, Session, Value};
-pub use format::{compact_source, expand_source};
+pub use format::{compact_source, compact_source_with_conflicts, expand_source};
 pub use parser::parse;
 pub use proof_bridge::{ArithMode, ArithmeticWitness, CheckedProof};

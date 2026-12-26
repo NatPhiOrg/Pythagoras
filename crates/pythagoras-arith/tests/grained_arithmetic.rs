@@ -1151,6 +1151,59 @@ fn positive_exponentiation_preserves_stored_equality_and_enforces_limits() {
         many_diff.pow(2).unwrap_err().category,
         ArithErrorCategory::InvalidInput
     );
+    // GrainTable::resolve_unit bounds each unit power and the running product at MAX_POW_BITS,
+    // while keeping scale-1 units unrestricted and catching derived chains cleanly.
+    let mut gt = GrainTable::new();
+    gt.add_base("px").unwrap();
+    gt.add_derived("alias", 1u64, "px").unwrap();
+    gt.add_derived("d2", 2u64, "px").unwrap();
+    gt.add_derived("d3", 3u64, "px").unwrap();
+    gt.add_derived("mm", 1000u64, "px").unwrap();
+    gt.add_derived("cm", 10u64, "mm").unwrap();
+
+    // Scale 1 allows large unit exponents with zero bit growth.
+    assert_eq!(
+        gt.resolve_unit(&Unit::of("px").unwrap().pow(7000).unwrap())
+            .unwrap()
+            .1,
+        Count::one()
+    );
+    assert_eq!(
+        gt.resolve_unit(&Unit::of("alias").unwrap().pow(7000).unwrap())
+            .unwrap()
+            .1,
+        Count::one()
+    );
+
+    // Exact 65,536-bit boundaries for scale 2 (`2^65535` ok, `2^65536` rejected)
+    // and non-power-of-two scale 3 (`3^41348` ok, `3^41349` rejected).
+    assert!(gt
+        .resolve_unit(&Unit::of("d2").unwrap().pow(65_535).unwrap())
+        .is_ok());
+    assert!(gt
+        .resolve_unit(&Unit::of("d2").unwrap().pow(65_536).unwrap())
+        .is_err());
+    assert!(gt
+        .resolve_unit(&Unit::of("d3").unwrap().pow(41_348).unwrap())
+        .is_ok());
+    assert!(gt
+        .resolve_unit(&Unit::of("d3").unwrap().pow(41_349).unwrap())
+        .is_err());
+
+    // Compound unit product where each factor fits alone, but their product exceeds 65,536 bits.
+    let mm3600 = Unit::of("mm").unwrap().pow(3600).unwrap();
+    let cm2700 = Unit::of("cm").unwrap().pow(2700).unwrap();
+    assert!(gt.resolve_unit(&mm3600).is_ok());
+    assert!(gt.resolve_unit(&cm2700).is_ok());
+    assert!(gt.resolve_unit(&mm3600.pair(&cm2700).unwrap()).is_err());
+
+    // Nilpotent `dx^2 = 0`: `(2^65535 * dx)^2` returns `0 + 0*dx` identically to `z * z`.
+    let big_coeff = Ratio::from_quantity(Amount::bare(2u64).pow(65_535).unwrap());
+    let z = AlgebraicExt::new("dx", 0i64, Ratio::from(0i64), big_coeff).unwrap();
+    let zero_dx = AlgebraicExt::new("dx", 0i64, Ratio::from(0i64), Ratio::from(0i64)).unwrap();
+    assert_eq!(z.mul(&z).unwrap(), zero_dx);
+    assert_eq!(z.pow(2).unwrap(), zero_dx);
+    assert_eq!(z.pow(5).unwrap(), zero_dx);
 }
 
 #[test]
